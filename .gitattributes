@@ -1,0 +1,8 @@
+* text=auto
+
+*.go text eol=lf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+# 保持 Brave 上游资源的原始字节，避免换行归一化产生无意义差异
+assets/static/v1/** -text

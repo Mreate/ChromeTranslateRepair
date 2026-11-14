@@ -1,0 +1,17 @@
+# 本地工具链与构建产物
+.tools/
+build/
+release/
+reference/
+data/
+*.exe
+*.test
+*.log
+coverage.out
+
+# IDE 与系统文件
+.idea/
+.vscode/
+Thumbs.db
+Desktop.ini
+.DS_Store
