@@ -1,19 +1,20 @@
 # Third-party notices
 
-## Brave go-translate
+This repository does not bundle source code from other browser-translation projects.
 
-The files under `assets/static/v1/` are copied from Brave's `go-translate` project:
+All files under `internal/assets/` are original project code and do not contain
+third-party JavaScript source.
 
-- Source: https://github.com/brave/go-translate
-- License: Mozilla Public License 2.0 (see `LICENSE-BRAVE`)
-- The bundled `element.js` also contains Closure Library code marked Apache-2.0.
+The Go standard library is used under its BSD-style license; see `LICENSE-GO`.
+The main project is licensed under MIT; see `LICENSE`.
 
-Modification: `element.js` has `_plla` (the supported-languages URL) pointed at
-the local `translate.googleapis.com/translate_a/l` endpoint instead of
-`translate-pa.googleapis.com/v1/supportedLanguages`.
+The desktop shell uses .NET 8 WinForms and the Microsoft WebView2 SDK. The WebView2
+Runtime is installed separately on the user's machine; the application embeds it in
+its own window and does not launch the Edge or Chrome browser executable. The SDK's
+redistribution terms and third-party notices are included in
+[`third_party_licenses/WebView2-LICENSE.txt`](third_party_licenses/WebView2-LICENSE.txt)
+and [`third_party_licenses/WebView2-NOTICE.txt`](third_party_licenses/WebView2-NOTICE.txt),
+and are copied into release packages.
 
-The local server and Edge protocol adapter in this repository are new code. HTML
-translation responses use Chromium's `[translated, source]` pair shape so the
-bundled script can map `<a i=N>` placeholders back to inline elements;
-plain-text responses use the flat string-array shape. The local language-list
-endpoint also answers the script's sandboxed JSONP request.
+The Microsoft Edge `translatetext` endpoint is an unofficial browser endpoint. This
+project is not affiliated with, endorsed by, or sponsored by Microsoft or Google.

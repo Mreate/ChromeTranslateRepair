@@ -1,6 +1,8 @@
 # 本地工具链与构建产物
 .tools/
 build/
+desktop/**/bin/
+desktop/**/obj/
 release/
 reference/
 data/
@@ -10,6 +12,7 @@ data/
 coverage.out
 
 # IDE 与系统文件
+.claude/
 .idea/
 .vscode/
 Thumbs.db

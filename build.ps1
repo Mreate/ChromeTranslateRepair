@@ -15,34 +15,78 @@ $env:GOARCH = 'amd64'
 
 Push-Location $root
 try {
-    & $go test .
+    & $go test -count=1 ./...
     if ($LASTEXITCODE -ne 0) { throw 'go test failed' }
 
-    & $go vet .
+    & $go vet ./...
     if ($LASTEXITCODE -ne 0) { throw 'go vet failed' }
 
-    $goFiles = Get-ChildItem -Path $root -Filter *.go | ForEach-Object { $_.FullName }
+    $goFiles = @(Get-ChildItem -Path (Join-Path $root 'cmd'), (Join-Path $root 'internal') -Recurse -Filter *.go | ForEach-Object { $_.FullName })
     $unformatted = & $gofmt -l $goFiles
     if ($unformatted) {
         throw "gofmt failed:`n$($unformatted -join "`n")"
     }
 
     if (Test-Path release) {
-        # release\data can contain files whose ACL only the elevated account
-        # and the launching user can change. Do not recursively delete it;
-        # preserve runtime logs/backups for troubleshooting and only replace
-        # the artifacts this script owns.
+        # Preserve portable runtime logs/backups and replace only owned artifacts.
         Remove-Item release\ChromeTranslateRepair.exe -Force -ErrorAction SilentlyContinue
+        Remove-Item release\ChromeTranslateRepair.Backend.exe -Force -ErrorAction SilentlyContinue
+        Remove-Item release\ChromeTranslateRepair.CLI.exe -Force -ErrorAction SilentlyContinue
     }
     New-Item -ItemType Directory -Force release | Out-Null
-    & $go build -trimpath -ldflags '-s -w -H=windowsgui' -o release\ChromeTranslateRepair.exe .
-    if ($LASTEXITCODE -ne 0) { throw 'go build failed' }
+    & $go build -trimpath -ldflags '-s -w' -o release\ChromeTranslateRepair.Backend.exe .\cmd\ChromeTranslateRepair
+    if ($LASTEXITCODE -ne 0) { throw 'backend build failed' }
+    & $go build -trimpath -ldflags '-s -w' -o release\ChromeTranslateRepair.CLI.exe .\cmd\ChromeTranslateRepair
+    if ($LASTEXITCODE -ne 0) { throw 'CLI build failed' }
 
-    Copy-Item README.md, THIRD_PARTY_NOTICES.md, TRANSLATION_PROTOCOLS.md, LICENSE-BRAVE -Destination release -Force
-    if (Test-Path release\data) {
-        Write-Warning 'release\data exists (portable runtime data); it is preserved, not deleted.'
+    $node = Get-Command node -ErrorAction Stop
+    $jsTests = @((Get-ChildItem (Join-Path $root 'internal\assets\translate_assets\test') -Filter *.test.js) + (Get-ChildItem (Join-Path $root 'internal\assets\ui\test') -Filter *.test.js)) | ForEach-Object { $_.FullName }
+    & $node.Source --test @jsTests
+    if ($LASTEXITCODE -ne 0) { throw 'browser client tests failed' }
+    & $node.Source (Join-Path $root 'scripts\smoke-desktop-backend.mjs') (Join-Path $root 'release\ChromeTranslateRepair.Backend.exe')
+    if ($LASTEXITCODE -ne 0) { throw 'desktop backend smoke test failed' }
+
+    & dotnet test (Join-Path $root 'desktop\ChromeTranslateRepair.Desktop.Tests\ChromeTranslateRepair.Desktop.Tests.csproj') -c Release
+    if ($LASTEXITCODE -ne 0) { throw '.NET desktop tests failed' }
+
+    $desktopOutput = Join-Path $root 'build\desktop'
+    if (Test-Path $desktopOutput) {
+        Remove-Item $desktopOutput -Recurse -Force
     }
-    Write-Host 'Built release\ChromeTranslateRepair.exe (portable GUI)'
+    & dotnet publish (Join-Path $root 'desktop\ChromeTranslateRepair.Desktop.csproj') `
+        -c Release -r win-x64 --self-contained false -o $desktopOutput
+    if ($LASTEXITCODE -ne 0) { throw '.NET desktop publish failed' }
+
+    $webViewLicense = Join-Path $root 'third_party_licenses\WebView2-LICENSE.txt'
+    $webViewNotice = Join-Path $root 'third_party_licenses\WebView2-NOTICE.txt'
+    if ((-not (Test-Path $webViewLicense)) -or (-not (Test-Path $webViewNotice))) {
+        throw 'WebView2 license notices are missing'
+    }
+
+    # Build a clean allowlisted package. release\data is runtime state and must
+    # never be included in a distributable archive.
+    $packageOutput = Join-Path $root 'build\package'
+    if (Test-Path $packageOutput) {
+        Remove-Item $packageOutput -Recurse -Force
+    }
+    New-Item -ItemType Directory -Force $packageOutput | Out-Null
+    Copy-Item -Path (Join-Path $desktopOutput '*') -Destination $packageOutput -Recurse -Force
+    Copy-Item release\ChromeTranslateRepair.Backend.exe, release\ChromeTranslateRepair.CLI.exe -Destination $packageOutput -Force
+    Copy-Item THIRD_PARTY_NOTICES.md, TRANSLATION_PROTOCOLS.md, LICENSE, LICENSE-GO -Destination $packageOutput -Force
+    New-Item -ItemType Directory -Force (Join-Path $packageOutput 'third_party_licenses') | Out-Null
+    Copy-Item $webViewLicense, $webViewNotice -Destination (Join-Path $packageOutput 'third_party_licenses') -Force
+    $packageReadme = (Get-Content -Raw (Join-Path $root 'README.md')).Replace('release\', '')
+    Set-Content -Path (Join-Path $packageOutput 'README.md') -Value $packageReadme -Encoding utf8
+
+    Copy-Item -Path (Join-Path $packageOutput '*') -Destination release -Recurse -Force
+    Compress-Archive -Path (Join-Path $packageOutput '*') -DestinationPath release\ChromeTranslateRepair.zip -Force
+    $hashes = Get-FileHash release\ChromeTranslateRepair.exe, release\ChromeTranslateRepair.Backend.exe, release\ChromeTranslateRepair.CLI.exe, release\ChromeTranslateRepair.dll, release\ChromeTranslateRepair.zip -Algorithm SHA256
+    $hashes | ForEach-Object { "$($_.Hash)  $([IO.Path]::GetFileName($_.Path))" } | Set-Content release\SHA256SUMS.txt -Encoding ascii
+
+    if (Test-Path release\data) {
+        Write-Warning 'release\data exists (portable runtime data); it is preserved locally but excluded from ChromeTranslateRepair.zip.'
+    }
+    Write-Host 'Built release\ChromeTranslateRepair.exe (.NET shell), ChromeTranslateRepair.Backend.exe, ChromeTranslateRepair.CLI.exe, and ChromeTranslateRepair.zip'
 } finally {
     Pop-Location
 }

@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'">
+  <title>Chrome 翻译修复</title>
+  <link rel="stylesheet" href="/ui/styles.css">
+  <script src="/ui/app.js" defer></script>
+</head>
+<body>
+  <div class="page">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Chrome 翻译修复首页">
+        <span class="brand-mark" aria-hidden="true"><span>译</span></span>
+        <span><strong>Chrome 翻译修复</strong><small>Chrome 原生体验 · Edge 翻译引擎</small></span>
+      </a>
+      <button id="theme" class="icon-button" type="button" aria-label="切换深浅色主题">◐</button>
+    </header>
+
+    <main>
+      <section class="hero card" aria-labelledby="status-title">
+        <div class="hero-heading">
+          <div>
+            <div id="status-badge" class="badge neutral"><span aria-hidden="true">●</span><span id="status-label">正在读取状态</span></div>
+            <h1 id="status-title">让 Chrome 的翻译按钮重新工作</h1>
+            <p id="status-description" class="lede">正在连接本地管理服务…</p>
+          </div>
+          <div class="hero-actions">
+            <button id="toggle" class="primary" type="button" disabled>开启翻译</button>
+            <button id="recover" class="secondary" type="button">清理残留</button>
+            <button id="quit" class="text-button" type="button">退出程序</button>
+          </div>
+        </div>
+        <div id="progress" class="progress" hidden><span></span></div>
+        <div id="message" class="message" role="status" aria-live="polite" hidden></div>
+      </section>
+
+      <section class="details" aria-label="运行详情">
+        <article class="card stat">
+          <span class="stat-label">本地监听</span>
+          <strong id="address">未监听</strong>
+          <small id="address-note">开启后自动选择可用地址</small>
+        </article>
+        <article class="card stat">
+          <span class="stat-label">运行模式</span>
+          <strong id="mode-label">桌面模式</strong>
+          <small id="mode-note">由当前桌面程序管理翻译</small>
+        </article>
+        <article class="card preference">
+          <label class="preference-toggle" for="minimize-tray">
+            <input id="minimize-tray" type="checkbox" />
+            <span>
+              <strong>关闭窗口时最小化到通知区域</strong>
+              <small>程序继续运行；双击托盘图标恢复，右键托盘图标可退出。</small>
+            </span>
+          </label>
+        </article>
+      </section>
+
+      <section class="card service" aria-labelledby="service-title">
+        <div class="section-heading">
+          <h2 id="service-title">Windows 服务</h2>
+          <span id="service-state" class="badge neutral">检测中</span>
+        </div>
+        <p id="service-note" class="muted">安装后可在登录前自动运行；启动服务前会先关闭本地翻译。</p>
+        <div class="service-actions">
+          <button id="service-install" class="secondary" type="button">安装服务</button>
+          <button id="service-start" class="secondary" type="button">启动服务</button>
+          <button id="service-stop" class="secondary" type="button">停止服务</button>
+          <button id="service-restart" class="secondary" type="button">重启服务</button>
+          <button id="service-uninstall" class="text-button" type="button">卸载服务</button>
+        </div>
+      </section>
+
+      <section class="card guide" aria-labelledby="guide-title">
+        <div class="section-heading"><h2 id="guide-title">使用前检查</h2><span>2 项</span></div>
+        <ol class="checklist">
+          <li><span class="check-icon">1</span><div><strong>首次开启后重启 Chrome</strong><p>浏览器会缓存翻译服务状态，完全退出再启动即可。</p></div></li>
+          <li><span class="check-icon">2</span><div><strong>退出或关机时自动还原</strong><p>hosts、临时根证书和回环地址会在退出或关机时恢复。</p></div></li>
+        </ol>
+      </section>
+
+      <details class="card diagnostics">
+        <summary>诊断信息与最近日志</summary>
+        <p class="muted">日志不记录网页正文、查询参数或证书私钥。</p>
+        <pre id="logs" tabindex="0">等待日志…</pre>
+      </details>
+    </main>
+
+    <footer>本地处理 · 页面文本仅发送至 Microsoft 翻译服务 · 不收集遥测</footer>
+  </div>
+</body>
+</html>

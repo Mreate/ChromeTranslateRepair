@@ -4,5 +4,9 @@
 *.bat text eol=crlf
 *.ps1 text eol=crlf
 
-# 保持 Brave 上游资源的原始字节，避免换行归一化产生无意义差异
-assets/static/v1/** -text
+# 项目自有的浏览器与 UI 资源统一使用 LF
+internal/assets/translate_assets/** text eol=lf
+internal/assets/ui/** text eol=lf
+desktop/**/*.cs text eol=lf
+desktop/**/*.csproj text eol=lf
+desktop/**/*.manifest text eol=lf

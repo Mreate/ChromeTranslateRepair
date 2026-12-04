@@ -1,143 +1,138 @@
-# Chrome 翻译接口与 Edge 翻译接口协议对比
+# Chrome / Edge 翻译协议
 
-本文说明本项目的本地 HTTPS 服务如何接收 Chrome 自带翻译的请求，并把它转换成
-Microsoft Edge `translatetext` 请求。代码位置：`server.go`。
+本文说明本地 HTTPS 服务如何把 Chrome 原生翻译请求转换为 Microsoft Edge
+`translatetext` 请求。主要代码位于 `cmd/ChromeTranslateRepair/server.go`，
+浏览器客户端位于 `internal/assets/translate_assets/`。
 
 ## 1. 总览
 
 | 项目 | Chrome 侧 | Edge 侧 |
 |---|---|---|
-| 协议 | HTTP POST 表单 / JSONP | HTTPS POST JSON |
-| 翻译接口 | `/translate_a/t` | `/translate/translatetext` |
-| 语言列表 | `/translate_a/l` | 无（本地维护语言表） |
-| 请求体 | `application/x-www-form-urlencoded`，多个 `q` | JSON 字符串数组 |
-| 响应体 | HTML 段：`[translated, source]` 对；纯文本：扁平字符串数组 | 对象数组，含 `translations[].text` |
-| 源语言 | `sl=auto/en/...` | `from=` 空表示自动检测 |
-| HTML | `format=html` | `textType=html` |
-| 认证 | 无 | `isEnterpriseClient=false`，无密钥 |
-| 错误状态 | 400（参数）、502（上游） | 400/429/5xx |
+| 翻译请求 | `POST /translate_a/t` 表单 | `POST /translate/translatetext` JSON |
+| 语言列表 | `GET /translate_a/l`，支持 JSONP | 本地维护 |
+| 文本参数 | 可重复的 `q` | JSON 字符串数组 |
+| 源语言 | `sl=auto/en/...` | `from=`，空值表示自动检测 |
+| 目标语言 | `tl=zh-CN/...` | `to=zh-Hans/...` |
+| HTML | `format=html` / `ctt=1` / `dom=1` | `textType=html` |
+| 响应 | 纯文本为扁平字符串数组 | 对象数组，取 `translations[0].text` |
 
-Chrome 157 仍使用 `https://translate.googleapis.com/translate_a/element.js`
-加载翻译脚本；脚本进一步请求：
+## 2. 浏览器加载契约
+
+Chromium 原生入口仍是：
 
 ```text
-/translate_static/js/element/main.js
-/translate_static/css/translateelement.css
-/translate_a/t
-/translate_a/l
+GET /translate_a/element.js?cb=cr.googleTranslate.onTranslateElementLoad&clc=cr.googleTranslate.onLoadCSS&jlc=cr.googleTranslate.onLoadJavascript
 ```
 
-## 2. Chrome `/translate_a/t` 请求
+运行日志中还观察到生成式模块地址：
 
-示例（Chrome 发出的核心字段）：
+```text
+GET /_/translate_http/_/js/k=translate_http.tr.zh_CN.<version>/d=1/ed=1/rs=<hash>/m=el_main
+```
+
+本地服务只匹配稳定的 `/_/translate_http/_/js/` 前缀和 `/m=el_main` 模块名，
+版本与哈希段保持不透明，并为该兼容路径返回同一份自研 `element.js`。
+原生入口和兼容路径最终都必须到达 `main.js` 的就绪握手。
+
+本项目自研 `element.js` 依次调用：
+
+```text
+cr.googleTranslate.onLoadCSS(
+  https://translate.googleapis.com/translate_static/css/translateelement.css)
+cr.googleTranslate.onLoadJavascript(
+  https://translate.googleapis.com/translate_static/js/element/main.js)
+```
+
+`main.js` 暴露 `google.translate.TranslateService`，兼容以下公共方法：
+
+- `getInstance()`
+- `isAvailable()`
+- `getSupportedLanguages(callback)`
+- `getPageLanguage(callback)`
+- `setClickThrough(bool)`
+- `translatePage(source, target, callback, root, options)`
+- `restore()`
+- `isTranslating()`
+- `setCheckVisibility(bool)`
+
+三参数 `translatePage` 回调按 Chromium 约定使用 `(progress, finished, errorCode)`。
+`main.js` 暴露 `google.translate.TranslateService` 后，还会调用
+`cr.googleTranslate.onTranslateElementLoad()`；Chrome 只有收到该就绪回调才会创建内部翻译库。
+
+## 3. 文本节点翻译
+
+自研客户端默认遍历 `document.body` 中可见、可编辑区域之外的文本节点：
+
+- 跳过 `script/style/noscript/template/textarea/input/select/option/svg`；
+- 尊重 `notranslate`、`skiptranslate`、`translate=no` 和对应 class；
+- 跳过隐藏节点和 `contenteditable` 内容；
+- 只写入 `node.nodeValue`，不使用 `innerHTML`、`outerHTML`、`eval` 或 `srcdoc`；
+- 记录原始值，恢复时比较当前值，避免覆盖用户后续修改；
+- 使用代数取消旧请求，防止迟到响应写入新页面；
+- `MutationObserver` 以去抖方式处理新增文本，并避免观察自身写入。
+
+每个批次发送纯文本：
 
 ```http
-POST /translate_a/t?client=te_lib&format=html&sl=en&tl=zh-CN HTTP/1.1
-Host: translate.googleapis.com
+POST /translate_a/t?client=te_lib&sl=en&tl=zh-CN
 Content-Type: application/x-www-form-urlencoded
 
-q=Hello+world&q=%3Cb%3EWorld%3C%2Fb%3E
+q=Hello&q=World
 ```
 
-关键字段：
-
-- `q`：可重复，每个值是一段文本/HTML；
-- `sl`：源语言，`auto` 表示自动检测；
-- `tl`：目标语言，例如 `zh-CN`；
-- `format=html`：表示输入是 HTML 片段；
-- `client=te_lib`：Chrome 翻译库的客户端标识；
-- Chrome 还可能带 `anno`、`v`、`key`、`logld`、`tc`、`sr`、`tk`、`mode` 等字段，
-  本项目不需要解析它们。
-
-本项目对 **HTML 段**返回 Google 原生风格的 `[translated, source]` 对：
+响应：
 
 ```json
-[["你好，世界", "Hello world"], ["<b>世界</b>", "<b>World</b>"]]
+["你好", "世界"]
 ```
 
-`source` 必须保留 Chromium 生成的 `<a i=N>...</a>` 行内占位符。Chrome/Brave
-的 `element.js` 需要用它把译文重新映射回原来的 `<a>` 节点；只返回
-`translated` 字符串时，某些页面会把 `<a i=1>` 当成普通文本显示出来。
-纯文本请求仍返回扁平字符串数组：
+这种文本节点优先策略不生成 HTML 占位符，因此不会把 `<a i=N>` 字面量插入页面。
+
+## 4. 语言列表
+
+```http
+GET /translate_a/l?client=te_lib
+```
+
+响应：
 
 ```json
-["你好，世界", "世界"]
+{
+  "sl": {"auto": "Detect language", "en": "English", "zh-CN": "Chinese (Simplified)"},
+  "tl": {"en": "English", "zh-CN": "Chinese (Simplified)"}
+}
 ```
 
-两种形状都由 `element.js` 的 `Uo`/`Vo` 解析器处理；HTML 路径必须带 `source`。
-`/translate_a/t` 的 HTML 判定依据包括 `format=html`、`ctt=1`、`dom=1`，以及
-`q` 中是否出现 `<a i=` 占位符。
+带 `callback` 时返回 JSONP。回调名只接受标识符和点路径，并限制为安全字符。
 
-## 3. Chrome `/translate_a/l` 语言列表
-
-Brave 脚本通过一个沙箱 iframe 请求语言列表，使用 JSONP：
+## 5. Edge 请求
 
 ```http
-GET /translate_a/l?client=te_lib&callback=callback HTTP/1.1
-```
-
-本地响应：
-
-```javascript
-callback({
-  "sl": {"auto":"Detect language","en":"English","zh-CN":"Chinese (Simplified)", ...},
-  "tl": {"en":"English","zh-CN":"Chinese (Simplified)", ...}
-});
-```
-
-- `sl` 包含 `auto`；
-- `tl` 会过滤掉 Edge 实测不支持的目标语言；
-- 无 `callback` 时返回普通 JSON（用于 Chrome 原生请求/调试）。
-
-## 4. Edge `translatetext` 请求
-
-示例：
-
-```http
-POST https://edge.microsoft.com/translate/translatetext?from=&to=zh-Hans&isEnterpriseClient=false&textType=html HTTP/1.1
+POST https://edge.microsoft.com/translate/translatetext?from=&to=zh-Hans&isEnterpriseClient=false
 Content-Type: application/json
-User-Agent: Mozilla/5.0 ... Edg/130.0.0.0
+User-Agent: ... Edg/130.0.0.0
 
-["Hello world", "<b>World</b>"]
+["Hello", "World"]
 ```
 
-- `from=` 空字符串表示自动检测；
-- `to` 使用微软语言代码；
-- `textType=html` 保留 HTML 标签；
-- `isEnterpriseClient=false` 使用浏览器前端接口；
-- 没有 API key/Authorization。
+HTML 请求额外添加 `textType=html`。
 
-Edge 响应示例：
+Edge 响应：
 
 ```json
 [
-  {
-    "detectedLanguage": {"language": "en", "score": 0.9},
-    "translations": [
-      {
-        "text": "你好，世界",
-        "to": "zh-Hans",
-        "sentLen": {"srcSentLen": [12], "transSentLen": [5]}
-      }
-    ]
-  },
-  {
-    "detectedLanguage": {"language": "en", "score": 0.99},
-    "translations": [
-      {"text": "<b>世界</b>", "to": "zh-Hans"}
-    ]
-  }
+  {"translations": [{"text": "你好", "to": "zh-Hans"}]},
+  {"translations": [{"text": "世界", "to": "zh-Hans"}]}
 ]
 ```
 
-本项目只取每个对象的 `translations[0].text`，丢弃 `detectedLanguage` 和
-`sentLen`；返回顺序与输入数组一致。
+本地只取每项的 `translations[0].text`，保持输入顺序。
 
-## 5. 语言代码映射
+## 6. 语言映射
 
-| Chrome/Google | Edge |
+| Chrome / Google | Edge |
 |---|---|
-| `auto` / 空源语言 | 空字符串（自动检测） |
+| `auto` / 空源语言 | 空字符串 |
 | `zh-CN`、`zh` | `zh-Hans` |
 | `zh-TW`、`zh-HK` | `zh-Hant` |
 | `iw` | `he` |
@@ -147,107 +142,57 @@ Edge 响应示例：
 | `no` | `nb` |
 | 其他 | 原样传递 |
 
-Edge 的 `translatetext` 与 Chrome 支持的语言集合并不完全一致。当前实测
-（2026-11）不支持作为目标语言：
+Edge 当前拒绝以下目标语言，语言列表不会广告它们：
 
 ```text
 ceb co eo gd fy haw hmn jw la ny su tg yi
 ```
 
-这些代码仍保留在源语言列表中；如果 Edge 拒绝显式源语言，`edgeBatch` 会再用
-`from=`（自动检测）重试。目标语言在进入 Edge 前由 `edgeUnsupportedTargets`
-过滤/拒绝。
+显式源语言被 400 拒绝时，自动改用空 `from` 重试一次。
 
-## 6. 转换流程
+## 7. 请求限制
 
-```text
-Chrome POST form
-  │  ParseForm -> q[] / sl / tl / format
-  ▼
-语言代码映射 mapEdgeLanguage
-  │  auto -> ""，zh-CN -> zh-Hans，...
-  ▼
-按 90 段 / 45000 字符分片 edgeTranslate
-  │  查询本地 segmentCache，跳过已翻译文本
-  ▼
-edgeBatch
-  │  POST JSON 数组到 Edge
-  │  429/5xx：最多 3 次，指数退避并读取 Retry-After
-  │  400 批量失败：二分重试；单段失败保留原文
-  ▼
-提取 translations[0].text
-  │  写回缓存，保持顺序
-  ▼
-返回 ["译文1","译文2",...] 给 Chrome 脚本
-```
+- HTTP 请求体：12 MiB；
+- 单个请求最多 512 个 `q`；
+- 单个请求最多 1,048,576 个 Unicode 字符；
+- 语言代码最长 32 字符，只接受语言标签字符；
+- 每批最多 90 段、45,000 字符；
+- 单段超过批次上限仍单独发送；
+- 本地并发上限 4；
+- Edge 响应最多读取 12 MiB；
+- 429/5xx 最多 3 次退避重试，支持 `Retry-After`；
+- 批量 400 二分重试；单段 400 保留原文，但不会缓存为成功译文；
+- 缓存最多 2,000 条、8 MiB；单条超过 64 KiB 不缓存；
+- 关闭服务时清空缓存。
 
-### 分批与大小
+## 8. HTML 兼容路径
 
-- 每次 Edge 请求最多 90 段、45000 个 Unicode 字符；
-- 单个文本超过上限时仍会单独发送；
-- Chrome 请求体上限 12 MiB；
-- Edge 响应读取上限 12 MiB；
-- 本地并发上限 4（`translateSlots`），避免触发 Edge 限流。
+虽然自研客户端只发送纯文本，服务仍保留旧调用方的 HTML 兼容：
 
-### HTML
+- `format=html`、`ctt=1`、`dom=1` 或 `<a i=` 占位符会返回
+  `[[translated, source], ...]`；
+- Edge 的 `textType=html` 当前只由 `format=html` 决定；
+- 其他 HTML 标志只影响本地响应形状，避免把非原生调用方误判为已发送 HTML。
 
-- Chrome `format=html` → Edge `textType=html`；
-- 普通文本不带 `textType`；
-- Edge 返回的 HTML 直接放回字符串数组，不额外转义。
+## 9. CORS、PNA 与 Local Network Access
 
-### 错误处理
-
-| 场景 | 本项目行为 |
-|---|---|
-| 缺少 `q` / `tl` | 400 |
-| 目标语言被 Edge 明确拒绝 | 400 |
-| 源语言被拒绝 | 自动检测重试 |
-| 批量 400 | 二分片段重试 |
-| 单段 400 | 保留原文，不失败整页 |
-| 429/5xx | 最多 3 次退避重试 |
-| 其他上游失败 | 502 给 Chrome，Chrome 显示重试 |
-
-## 7. Chrome 原生流程与本地适配
-
-Chrome 157 的 `chrome.dll` 仍然包含：
+本地服务对静态资源和翻译接口返回：
 
 ```text
-https://translate.googleapis.com/translate_a/element.js
-cr.googleTranslate.onTranslateElementLoad
-cr.googleTranslate.onLoadCSS
-cr.googleTranslate.onLoadJavascript
+Access-Control-Allow-Origin: *
+Access-Control-Allow-Private-Network: true
 ```
 
-原生流程加载本项目的 `element.js`，脚本再加载 `main.js` 并使用
-`/translate_a/t`。HTML 段的响应需要使用 `[translated, source]` 对，以便脚本
-把 `<a i=N>` 占位符映射回页面现有的行内元素；纯文本段可以继续使用扁平数组。
+翻译和语言列表接口处理 OPTIONS 预检。
 
-Chrome 还包含以下原生路径，本项目当前未实现：
+程序优先把 `198.18.0.233` 添加到 IPv4 回环接口。该地址位于公网空间，通常不会触发
+Chrome 的 Local Network Access 限制。回退到 `127.0.233.233` 或 `::1` 时，公共网站可能
+需要用户授权。
 
-- `translate-pa.googleapis.com/v1/supportedLanguages`
-- `translate-pa.googleapis.com/v1/translateHtml`（部分/上下文翻译）
-- `/translate_a/single`（脚本中的备用路径）
-- `/translate_static/img/*`（图片资源）
+## 10. 安全与隐私
 
-未知路径会返回 404，并由请求日志记录 host/path/status，便于按真实 Chrome 请求补齐。
-
-## 8. CORS、PNA 与 Local Network Access
-
-- 本地服务和静态资源设置 `Access-Control-Allow-Origin: *` 与
-  `Access-Control-Allow-Private-Network: true`；
-- `/translate_a/t`、`/translate_a/l` 处理 OPTIONS 预检；
-- Chrome 142+ 的 **Local Network Access（LNA）** 会限制公网页面访问回环地址
-  （`127.0.0.0/8`）。本项目优先把 `198.18.0.233` 添加到回环接口，使用公网地址
-  空间绕过 LNA；失败时回退到 `127.0.233.233`，此时需要用户在站点设置中允许
-  “本地网络访问”。
-
-## 9. 重要限制
-
-- Edge `translatetext` 是浏览器内部非公开端点，可能限流、变更或要求新参数；
-- Edge 不保证支持所有 Chrome 语言；
-- 项目不保存 `detectedLanguage`，Chrome UI 的“检测到的语言”可能显示为原始
-  源语言或未知；
-- 翻译质量、HTML 保留行为由 Edge 决定；行内元素是否恢复取决于 `element.js`
-  能否用 `source` 中的 `<a i=N>` 占位符完成映射；
-- 当前实现不实现 Google 官方 API 的嵌套响应格式，也不代理 Google 翻译网页；
-- 若 Chrome 更新翻译脚本约定，需同步更新 `assets/static/v1/`。
+- 不记录 `q`、查询字符串、页面正文、Cookie 或原始 Host；
+- 语言代码和路径日志使用转义、长度限制和运行时轮转；
+- 译文只作为 JSON 文本返回，客户端只写入文本节点；
+- Edge 错误响应可能包含上游信息，但不会主动记录页面正文；
+- Edge 端点是非公开接口，可能随时变化或限流。
