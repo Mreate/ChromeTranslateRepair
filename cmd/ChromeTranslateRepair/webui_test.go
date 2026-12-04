@@ -24,6 +24,22 @@ type fakeServiceControl struct {
 	calls   atomic.Int32
 }
 
+type fakeAutostart struct {
+	status  autostartStatus
+	calls   atomic.Int32
+	enabled atomic.Bool
+}
+
+func (f *fakeAutostart) Status(context.Context) autostartStatus {
+	return f.status
+}
+
+func (f *fakeAutostart) Set(_ context.Context, enabled bool) error {
+	f.calls.Add(1)
+	f.enabled.Store(enabled)
+	return nil
+}
+
 func (f *fakeServiceControl) Status(context.Context) (serviceStatusSummary, error) {
 	return f.summary, nil
 }
@@ -48,7 +64,7 @@ func (f *fakeController) Recover(context.Context) error {
 }
 
 func TestWebUIRequiresTokenForAPI(t *testing.T) {
-	ui := newWebUI(&fakeController{}, &fakeServiceControl{summary: serviceStatusSummary{Name: windowsServiceName, State: serviceStateNotInstalled}}, func() string { return "" }, nil)
+	ui := newWebUI(&fakeController{}, &fakeServiceControl{summary: serviceStatusSummary{Name: windowsServiceName, State: serviceStateNotInstalled}}, &fakeAutostart{status: autostartStatus{Enabled: true, Supported: true}}, func() string { return "" }, nil)
 	request := httptest.NewRequest(http.MethodGet, "/api/status", nil)
 	response := httptest.NewRecorder()
 	ui.Handler().ServeHTTP(response, request)
@@ -78,11 +94,38 @@ func TestWebUIRequiresTokenForAPI(t *testing.T) {
 	if !ok || service["state"] != serviceStateNotInstalled {
 		t.Fatalf("service = %#v", status["service"])
 	}
+	autostart, ok := status["autostart"].(map[string]any)
+	if !ok || autostart["enabled"] != true || autostart["supported"] != true {
+		t.Fatalf("autostart = %#v", status["autostart"])
+	}
+	capabilities, ok := status["capabilities"].(map[string]any)
+	if !ok || capabilities["autostart"] != true {
+		t.Fatalf("capabilities = %#v", status["capabilities"])
+	}
+}
+
+func TestWebUIAutostartActionUsesControl(t *testing.T) {
+	autostart := &fakeAutostart{status: autostartStatus{Supported: true}}
+	ui := newWebUI(&fakeController{}, &fakeServiceControl{summary: serviceStatusSummary{Name: windowsServiceName, State: serviceStateNotInstalled}}, autostart, func() string { return "" }, nil)
+	request := httptest.NewRequest(http.MethodPost, "/api/autostart/enable", nil)
+	request.Header.Set("Authorization", "Bearer "+ui.token)
+	response := httptest.NewRecorder()
+	ui.Handler().ServeHTTP(response, request)
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("autostart enable status = %d: %s", response.Code, response.Body.String())
+	}
+	deadline := time.Now().Add(time.Second)
+	for autostart.calls.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if autostart.calls.Load() != 1 || !autostart.enabled.Load() {
+		t.Fatalf("autostart calls = %d, enabled = %v", autostart.calls.Load(), autostart.enabled.Load())
+	}
 }
 
 func TestWebUIServiceActionUsesServiceControl(t *testing.T) {
 	services := &fakeServiceControl{summary: serviceStatusSummary{Name: windowsServiceName, State: serviceStateStopped}}
-	ui := newWebUI(&fakeController{}, services, func() string { return "" }, nil)
+	ui := newWebUI(&fakeController{}, services, &fakeAutostart{}, func() string { return "" }, nil)
 	request := httptest.NewRequest(http.MethodPost, "/api/service/start", nil)
 	request.Header.Set("Authorization", "Bearer "+ui.token)
 	response := httptest.NewRecorder()
@@ -101,7 +144,7 @@ func TestWebUIServiceActionUsesServiceControl(t *testing.T) {
 
 func TestWebUIRejectsUnknownServiceAction(t *testing.T) {
 	services := &fakeServiceControl{}
-	ui := newWebUI(&fakeController{}, services, func() string { return "" }, nil)
+	ui := newWebUI(&fakeController{}, services, &fakeAutostart{}, func() string { return "" }, nil)
 	request := httptest.NewRequest(http.MethodPost, "/api/service/format", nil)
 	request.Header.Set("Authorization", "Bearer "+ui.token)
 	response := httptest.NewRecorder()
@@ -113,7 +156,7 @@ func TestWebUIRejectsUnknownServiceAction(t *testing.T) {
 
 func TestWebUIActionUsesController(t *testing.T) {
 	controller := &fakeController{}
-	ui := newWebUI(controller, &fakeServiceControl{summary: serviceStatusSummary{Name: windowsServiceName, State: serviceStateNotInstalled}}, func() string { return "" }, nil)
+	ui := newWebUI(controller, &fakeServiceControl{summary: serviceStatusSummary{Name: windowsServiceName, State: serviceStateNotInstalled}}, &fakeAutostart{}, func() string { return "" }, nil)
 	request := httptest.NewRequest(http.MethodPost, "/api/enable", strings.NewReader(""))
 	request.Header.Set("Authorization", "Bearer "+ui.token)
 	response := httptest.NewRecorder()

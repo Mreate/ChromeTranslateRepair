@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	unicodeutf16 "unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -22,6 +23,17 @@ func TestCP936BytesCanPassUTF8Validation(t *testing.T) {
 	}
 	if got := decodeWindowsOutputWithCodePage(output, 936); got != "指" {
 		t.Fatalf("decoded = %q; want 指", got)
+	}
+}
+
+func TestDecodeWindowsToolOutputUTF16LE(t *testing.T) {
+	const text = "任务计划"
+	data := []byte{0xFF, 0xFE}
+	for _, unit := range unicodeutf16.Encode([]rune(text)) {
+		data = append(data, byte(unit), byte(unit>>8))
+	}
+	if got := decodeWindowsToolOutput(data); got != text {
+		t.Fatalf("decoded = %q; want %q", got, text)
 	}
 }
 

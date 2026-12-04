@@ -60,6 +60,10 @@
   minimizeTray.addEventListener('change', () => {
     postHost({ type: 'setTrayPreference', value: minimizeTray.checked });
   });
+  const autostart = $('autostart');
+  autostart.addEventListener('change', () => {
+    action(autostart.checked ? '/api/autostart/enable' : '/api/autostart/disable');
+  });
   if (hostBridge && typeof hostBridge.addEventListener === 'function') {
     hostBridge.addEventListener('message', (event) => {
       let message;
@@ -116,17 +120,20 @@
         '安装不会自动启动服务；启动服务前会先关闭本地翻译。' :
         '启动服务会设为开机自动启动；停止服务会设为手动启动并切回本地模式。';
     const capabilities = status.capabilities || {};
+    const autostartStatus = status.autostart || { enabled: false, supported: false };
     const busy = Boolean(status.busy) || ['enabling', 'disabling', 'recovering'].includes(status.phase);
     $('progress').hidden = !busy;
     $('toggle').disabled = busy || requestBusy || !capabilities.toggle;
     $('recover').disabled = busy || requestBusy || !capabilities.recover;
     $('quit').disabled = busy || requestBusy;
     $('toggle').textContent = serviceMode ? '由服务管理' : status.phase === 'enabled' ? '关闭翻译' : '开启翻译';
+    if (!requestBusy) $('autostart').checked = Boolean(autostartStatus.enabled);
+    $('autostart').disabled = busy || requestBusy || !capabilities.autostart;
     for (const name of ['install', 'start', 'stop', 'restart', 'uninstall']) {
       $(`service-${name}`).disabled = busy || requestBusy || !capabilities[name];
     }
     $('service-stop').textContent = serviceMode && service.state === 'stopped' ? '切换到本地模式' : '停止服务';
-    const problem = status.last_error || status.failure || status.cleanup_error || '';
+    const problem = status.last_error || status.failure || status.cleanup_error || autostartStatus.error || '';
     if (problem) showMessage(problem, status.phase === 'faulted' ? 'critical' : 'warning');
     else showMessage('');
   }
@@ -149,6 +156,7 @@
     requestBusy = true;
     $('toggle').disabled = true;
     $('recover').disabled = true;
+    $('autostart').disabled = true;
     for (const name of ['install', 'start', 'stop', 'restart', 'uninstall']) {
       $(`service-${name}`).disabled = true;
     }

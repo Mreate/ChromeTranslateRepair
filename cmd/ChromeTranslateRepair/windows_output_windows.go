@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"syscall"
+	unicodeutf16 "unicode/utf16"
 	"unicode/utf8"
 	"unsafe"
 )
@@ -28,6 +29,9 @@ const (
 func decodeWindowsToolOutput(output []byte) string {
 	if len(output) == 0 {
 		return ""
+	}
+	if decoded, ok := decodeUTF16Output(output); ok {
+		return decoded
 	}
 	if strings.HasPrefix(string(output), utf8BOM) {
 		return string(output[len(utf8BOM):])
@@ -95,10 +99,43 @@ func decodeCLIOutput(output []byte) string {
 	if len(output) == 0 {
 		return ""
 	}
+	if decoded, ok := decodeUTF16Output(output); ok {
+		return decoded
+	}
 	if strings.HasPrefix(string(output), utf8BOM) {
 		output = output[len(utf8BOM):]
 	}
 	return strings.ToValidUTF8(string(output), "?")
+}
+
+// decodeUTF16Output handles tools such as schtasks.exe that emit Unicode
+// (UTF-16LE with a BOM) even when stdout is redirected.
+func decodeUTF16Output(output []byte) (string, bool) {
+	if len(output) < 2 {
+		return "", false
+	}
+	if output[0] == 0xFF && output[1] == 0xFE {
+		return decodeUTF16(output[2:], false), true
+	}
+	if output[0] == 0xFE && output[1] == 0xFF {
+		return decodeUTF16(output[2:], true), true
+	}
+	return "", false
+}
+
+func decodeUTF16(data []byte, bigEndian bool) string {
+	if len(data)%2 != 0 {
+		data = data[:len(data)-1]
+	}
+	units := make([]uint16, len(data)/2)
+	for i := range units {
+		if bigEndian {
+			units[i] = uint16(data[2*i])<<8 | uint16(data[2*i+1])
+		} else {
+			units[i] = uint16(data[2*i]) | uint16(data[2*i+1])<<8
+		}
+	}
+	return string(unicodeutf16.Decode(units))
 }
 
 func cliOutputDetail(output []byte) string {

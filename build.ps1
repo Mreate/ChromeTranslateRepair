@@ -57,6 +57,10 @@ try {
         -c Release -r win-x64 --self-contained false -o $desktopOutput
     if ($LASTEXITCODE -ne 0) { throw '.NET desktop publish failed' }
 
+    # Keep the portable package focused on runtime files.
+    Remove-Item (Join-Path $desktopOutput '*.pdb') -Force -ErrorAction SilentlyContinue
+    Get-ChildItem -Path $desktopOutput -Filter 'Microsoft.Web.WebView2.*.xml' -File | Remove-Item -Force
+
     $webViewLicense = Join-Path $root 'third_party_licenses\WebView2-LICENSE.txt'
     $webViewNotice = Join-Path $root 'third_party_licenses\WebView2-NOTICE.txt'
     if ((-not (Test-Path $webViewLicense)) -or (-not (Test-Path $webViewNotice))) {

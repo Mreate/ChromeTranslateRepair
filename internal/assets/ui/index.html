@@ -48,7 +48,7 @@
           <strong id="mode-label">桌面模式</strong>
           <small id="mode-note">由当前桌面程序管理翻译</small>
         </article>
-        <article class="card preference">
+        <article class="card preference settings">
           <label class="preference-toggle" for="minimize-tray">
             <input id="minimize-tray" type="checkbox" />
             <span>
@@ -56,10 +56,19 @@
               <small>程序继续运行；双击托盘图标恢复，右键托盘图标可退出。</small>
             </span>
           </label>
+          <label class="preference-toggle" for="autostart">
+            <input id="autostart" type="checkbox" />
+            <span>
+              <strong>开机自动启动</strong>
+              <small>登录 Windows 后自动在通知区域运行，不打开主窗口。</small>
+            </span>
+          </label>
         </article>
       </section>
 
-      <section class="card service" aria-labelledby="service-title">
+      <details class="card advanced">
+        <summary>高级：使用 Windows 服务</summary>
+        <p class="muted">服务适合需要在登录前运行翻译的高级用户；普通用户建议使用上方的“开机自动启动”。</p>
         <div class="section-heading">
           <h2 id="service-title">Windows 服务</h2>
           <span id="service-state" class="badge neutral">检测中</span>
@@ -72,7 +81,7 @@
           <button id="service-restart" class="secondary" type="button">重启服务</button>
           <button id="service-uninstall" class="text-button" type="button">卸载服务</button>
         </div>
-      </section>
+      </details>
 
       <section class="card guide" aria-labelledby="guide-title">
         <div class="section-heading"><h2 id="guide-title">使用前检查</h2><span>2 项</span></div>

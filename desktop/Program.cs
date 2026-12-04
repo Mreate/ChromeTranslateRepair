@@ -11,8 +11,9 @@ internal static class Program
     private const string SmokeActivationEventName = @"Local\ChromeTranslateRepair.DesktopActivate.Smoke";
 
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
+        var startMinimized = StartupOptions.StartsMinimized(args);
         var smoke = Environment.GetEnvironmentVariable("CTR_UI_SMOKE") == "1";
         var mutexName = smoke ? SmokeMutexName : InstanceMutexName;
         var eventName = smoke ? SmokeActivationEventName : ActivationEventName;
@@ -28,7 +29,7 @@ internal static class Program
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
 
         using var activationEvent = new EventWaitHandle(initialState: false, mode: EventResetMode.AutoReset, name: eventName);
-        using var form = new MainForm(activationEvent);
+        using var form = new MainForm(activationEvent, startMinimized);
         Application.Run(form);
     }
 

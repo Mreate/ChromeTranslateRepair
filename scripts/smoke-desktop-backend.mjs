@@ -47,6 +47,8 @@ try {
   assert.equal(status.chrome, undefined);
   assert.equal(status.service.state, "not_installed");
   assert.equal(status.capabilities.install, true);
+  assert.equal(status.autostart.supported, false);
+  assert.equal(status.capabilities.autostart, false);
 
   const serviceResponse = await fetch(new URL("/api/service", uri), { headers });
   assert.equal(serviceResponse.status, 200);

@@ -282,10 +282,12 @@ func runDesktopBackend(dataDir string, smoke bool, serviceOnly bool, parentPID i
 	}
 
 	var services serviceControl = smokeServiceControl{}
+	var autostart autostartControl = smokeAutostart{}
 	if !smoke {
 		services = newDesktopServiceControl(d)
+		autostart = newWindowsAutostart()
 	}
-	ui := newWebUI(d, services, func() string {
+	ui := newWebUI(d, services, autostart, func() string {
 		return readLogTail(filepath.Join(dataDir, "portable.log"))
 	}, d.requestClose)
 	if smoke {

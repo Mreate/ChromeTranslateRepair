@@ -35,7 +35,7 @@ class FakeElement {
 
 function createContext(hash = "#t=one_time_token", confirmResult = true, statusOverride = null) {
   const ids = [
-    "theme", "minimize-tray", "toggle", "recover", "quit", "status-label", "status-badge",
+    "theme", "minimize-tray", "autostart", "toggle", "recover", "quit", "status-label", "status-badge",
     "status-description", "address", "address-note", "mode-label", "mode-note", "service-state",
     "service-note", "service-install", "service-start", "service-stop", "service-restart",
     "service-uninstall", "progress", "message", "logs",
@@ -85,7 +85,8 @@ function createContext(hash = "#t=one_time_token", confirmResult = true, statusO
             busy: false,
             mode: "local",
             service: { name: "ChromeTranslateRepair", state: "not_installed" },
-            capabilities: { toggle: true, recover: true, install: true, start: false, stop: false, restart: false, uninstall: false },
+            autostart: { enabled: false, supported: true },
+            capabilities: { toggle: true, recover: true, autostart: true, install: true, start: false, stop: false, restart: false, uninstall: false },
           }) : { logs: "" };
         },
       };
@@ -143,6 +144,46 @@ test("tray preference messages update the checkbox and changes notify the shell"
   assert.match(context.document.getElementById("message").textContent, /无法保存托盘设置/);
 });
 
+test("autostart checkbox mirrors the Windows task and toggles it", async () => {
+  const status = {
+    phase: "disabled",
+    busy: false,
+    mode: "local",
+    service: { name: "ChromeTranslateRepair", state: "not_installed" },
+    autostart: { enabled: true, supported: true },
+    capabilities: { toggle: true, recover: true, autostart: true, install: true, start: false, stop: false, restart: false, uninstall: false },
+  };
+  const { context, requests } = createContext("#t=one_time_token", true, status);
+  vm.runInContext(appSource, context, { filename: "ui/app.js" });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const checkbox = context.document.getElementById("autostart");
+  assert.equal(checkbox.checked, true);
+  assert.equal(checkbox.disabled, false);
+
+  checkbox.checked = false;
+  for (const listener of checkbox.listeners.get("change")) listener();
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(requests.some((request) => request.url === "/api/autostart/disable" && request.options.method === "POST"));
+});
+
+test("autostart is disabled when the Windows task integration is unavailable", async () => {
+  const status = {
+    phase: "disabled",
+    busy: false,
+    mode: "local",
+    service: { name: "ChromeTranslateRepair", state: "not_installed" },
+    autostart: { enabled: false, supported: false, error: "无法管理开机自启" },
+    capabilities: { toggle: true, recover: true, autostart: false, install: true, start: false, stop: false, restart: false, uninstall: false },
+  };
+  const { context } = createContext("#t=one_time_token", true, status);
+  vm.runInContext(appSource, context, { filename: "ui/app.js" });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(context.document.getElementById("autostart").disabled, true);
+  assert.match(context.document.getElementById("message").textContent, /无法管理开机自启/);
+});
+
 test("explicit Exit notifies the shell even when tray minimization is enabled", async () => {
   const { context, hostMessages } = createContext();
   vm.runInContext(appSource, context, { filename: "ui/app.js" });
@@ -184,7 +225,8 @@ test("service mode renders service state and contextual actions", async () => {
 test("HTML removes Chrome-setting detection and exposes tray preference", () => {
   assert.doesNotMatch(htmlSource, /chrome-state|chrome-note|chrome:\/\/settings\/languages/);
   assert.match(htmlSource, /id="minimize-tray"/);
+  assert.match(htmlSource, /id="autostart"/);
   assert.match(htmlSource, /退出或关机时自动还原/);
   assert.match(htmlSource, /id="service-install"/);
-  assert.match(htmlSource, /Windows 服务/);
+  assert.match(htmlSource, /高级：使用 Windows 服务/);
 });

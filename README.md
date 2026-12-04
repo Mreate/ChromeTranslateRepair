@@ -57,6 +57,8 @@ release\ChromeTranslateRepair.exe
 - “退出程序”和托盘菜单中的“退出”始终执行真实退出；
 - 本地模式下真实退出会恢复 hosts、临时证书和回环地址；服务模式下只关闭管理界面，Windows 服务继续运行。
 
+桌面 UI 还提供“开机自动启动”开关。开启后会创建一个当前用户登录时运行的计划任务；登录 Windows 后，程序以管理员权限直接在通知区域启动，不弹 UAC，也不打开主窗口。开关状态直接读取 Windows 任务计划，关闭开关会删除该任务。命令行或高级用户仍可在“高级：使用 Windows 服务”面板中管理服务。
+
 桌面壳不会调用 `msedge.exe` 或 `chrome.exe`。
 UI 支持响应式布局、深浅色主题、长错误文本换行、键盘操作和减少动画偏好。
 
@@ -83,7 +85,7 @@ release\ChromeTranslateRepair.CLI.exe status --json
 
 ## Windows Service
 
-桌面 UI 的“Windows 服务”面板可直接安装、启动、停止、重启和卸载服务，也可在服务停止后切回本地模式。CLI 等价命令：
+桌面 UI 的“高级：使用 Windows 服务”面板可直接安装、启动、停止、重启和卸载服务，也可在服务停止后切回本地模式。普通用户优先使用“开机自动启动”。CLI 等价命令：
 
 ```bat
 release\ChromeTranslateRepair.CLI.exe service install
@@ -174,12 +176,19 @@ build.bat
 构建会运行测试、vet、gofmt 和源码卫生检查，生成：
 
 ```text
-release\ChromeTranslateRepair.exe       .NET 桌面壳（需保留同目录附属文件）
-release\ChromeTranslateRepair.Backend.exe 翻译后端
-release\ChromeTranslateRepair.CLI.exe   命令行工具（本地运行与服务管理）
-release\ChromeTranslateRepair.zip      干净的分发包（不含运行时 data）
+release\ChromeTranslateRepair.exe             .NET 桌面壳
+release\ChromeTranslateRepair.dll            桌面壳逻辑（必须与 exe 同目录）
+release\ChromeTranslateRepair.deps.json      .NET 依赖清单
+release\ChromeTranslateRepair.runtimeconfig.json
+release\Microsoft.Web.WebView2.*.dll         WebView2 SDK
+release\WebView2Loader.dll                   WebView2 加载器
+release\runtimes\win-x64\native\              WebView2 原生依赖
+release\ChromeTranslateRepair.Backend.exe    翻译后端
+release\ChromeTranslateRepair.CLI.exe        命令行工具（本地运行与服务管理）
+release\data\                                本机运行状态（日志与 hosts 备份，分发时不包含）
+release\ChromeTranslateRepair.zip            干净的分发包（不含运行时 data）
 release\SHA256SUMS.txt
-release\LICENSE
+release\LICENSE / LICENSE-GO / THIRD_PARTY_NOTICES.md / TRANSLATION_PROTOCOLS.md
 ```
 
 分发时应使用 `ChromeTranslateRepair.zip`，不要直接压缩整个构建输出目录；

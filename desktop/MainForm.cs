@@ -35,14 +35,16 @@ internal sealed class MainForm : Form
     private FormWindowState _windowStateBeforeTray = FormWindowState.Normal;
     private bool _trayReady;
     private bool _trayBalloonShown;
+    private bool _startMinimized;
     private volatile bool _allowClose;
     private volatile bool _quitStarted;
 
     private bool MinimizeToTray => _preferences.MinimizeToTray;
 
-    public MainForm(EventWaitHandle activationEvent)
+    public MainForm(EventWaitHandle activationEvent, bool startMinimized = false)
     {
         _activationEvent = activationEvent;
+        _startMinimized = startMinimized;
         _preferences = ShellPreferences.Load(_preferencesPath);
         _trayMenu = new ContextMenuStrip();
         var openItem = new ToolStripMenuItem("打开主窗口");
@@ -67,6 +69,12 @@ internal sealed class MainForm : Form
 
         Controls.Add(_webView);
         Controls.Add(_status);
+
+        if (_startMinimized)
+        {
+            ShowInTaskbar = false;
+            WindowState = FormWindowState.Minimized;
+        }
 
         _activationWait = ThreadPool.RegisterWaitForSingleObject(
             _activationEvent,
@@ -332,9 +340,19 @@ internal sealed class MainForm : Form
                 _status.Visible = false;
                 UpdateTrayVisibility();
                 PostTrayPreference();
+                if (_startMinimized)
+                {
+                    _startMinimized = false;
+                    HideToTray(force: true);
+                }
                 return;
             }
 
+            if (_startMinimized)
+            {
+                _startMinimized = false;
+                RestoreFromTray();
+            }
             _status.Text = $"管理界面加载失败：{args.WebErrorStatus}";
             _status.Visible = true;
         };
@@ -411,12 +429,12 @@ internal sealed class MainForm : Form
 
     private void UpdateTrayVisibility()
     {
-        _trayIcon.Visible = _trayReady && MinimizeToTray;
+        _trayIcon.Visible = _trayReady && (MinimizeToTray || !Visible);
     }
 
-    private void HideToTray()
+    private void HideToTray(bool force = false)
     {
-        if (!_trayReady || !MinimizeToTray) return;
+        if (!_trayReady || (!force && !MinimizeToTray)) return;
         _windowStateBeforeTray = WindowState;
         ShowInTaskbar = false;
         Hide();
@@ -430,6 +448,7 @@ internal sealed class MainForm : Form
 
     internal void RestoreFromTray()
     {
+        _startMinimized = false;
         if (IsDisposed) return;
         ShowInTaskbar = true;
         if (!Visible)
