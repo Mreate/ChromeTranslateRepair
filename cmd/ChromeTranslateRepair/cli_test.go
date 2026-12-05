@@ -123,13 +123,13 @@ func TestParseCLIRejectsLegacyAndInvalidArguments(t *testing.T) {
 }
 
 func TestCLIUsageListsOnlySupportedCommands(t *testing.T) {
-	for _, command := range []string{"start", "stop", "status", "service"} {
+	for _, command := range []string{"start", "stop", "status"} {
 		if !strings.Contains(cliUsage, command) {
 			t.Errorf("usage missing command %q", command)
 		}
 	}
 	for _, legacy := range []string{"--headless", "--enable", "--disable", "--recover",
-		"--install-service", "--status", "--service", "run "} {
+		"--install-service", "--status", "--service", "service ", "run "} {
 		if strings.Contains(cliUsage, legacy) {
 			t.Errorf("usage still advertises legacy argument %q", legacy)
 		}

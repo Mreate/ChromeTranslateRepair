@@ -12,7 +12,7 @@ import (
 
 const (
 	appName    = "ChromeTranslateRepair"
-	appVersion = "0.5.0-portable"
+	appVersion = "0.6.0"
 	maxLogSize = 5 << 20
 )
 
@@ -252,11 +252,9 @@ func main() {
 	serviceOnly := false
 	if hasArg("--desktop-backend") && !smoke {
 		if summary, err := queryWindowsServiceStatus(context.Background()); err == nil {
-			switch summary.State {
-			case serviceStateRunning, serviceStateStartPending, serviceStateStopPending,
-				serviceStateContinuePending, serviceStatePausePending, serviceStatePaused:
-				serviceOnly = true
-			}
+			// Once the MSI has installed the service, the desktop UI always
+			// manages translation through it, even while the service is stopped.
+			serviceOnly = summary.State != serviceStateNotInstalled
 		}
 	}
 

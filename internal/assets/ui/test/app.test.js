@@ -36,9 +36,8 @@ class FakeElement {
 function createContext(hash = "#t=one_time_token", confirmResult = true, statusOverride = null) {
   const ids = [
     "theme", "minimize-tray", "autostart", "toggle", "recover", "quit", "status-label", "status-badge",
-    "status-description", "address", "address-note", "mode-label", "mode-note", "service-state",
-    "service-note", "service-install", "service-start", "service-stop", "service-restart",
-    "service-uninstall", "progress", "message", "logs",
+    "status-description", "address", "address-note", "mode-label", "mode-note",
+    "progress", "message", "logs",
   ];
   const elements = new Map(ids.map((id) => [id, new FakeElement(id)]));
   const diagnostics = new FakeElement();
@@ -84,9 +83,8 @@ function createContext(hash = "#t=one_time_token", confirmResult = true, statusO
             ip: "198.18.0.233",
             busy: false,
             mode: "local",
-            service: { name: "ChromeTranslateRepair", state: "not_installed" },
             autostart: { enabled: false, supported: true },
-            capabilities: { toggle: true, recover: true, autostart: true, install: true, start: false, stop: false, restart: false, uninstall: false },
+            capabilities: { toggle: true, recover: true, autostart: true },
           }) : { logs: "" };
         },
       };
@@ -144,14 +142,13 @@ test("tray preference messages update the checkbox and changes notify the shell"
   assert.match(context.document.getElementById("message").textContent, /无法保存托盘设置/);
 });
 
-test("autostart checkbox mirrors the Windows task and toggles it", async () => {
+test("autostart checkbox mirrors the service start type and toggles it", async () => {
   const status = {
     phase: "disabled",
     busy: false,
-    mode: "local",
-    service: { name: "ChromeTranslateRepair", state: "not_installed" },
+    mode: "service",
     autostart: { enabled: true, supported: true },
-    capabilities: { toggle: true, recover: true, autostart: true, install: true, start: false, stop: false, restart: false, uninstall: false },
+    capabilities: { toggle: true, recover: false, autostart: true },
   };
   const { context, requests } = createContext("#t=one_time_token", true, status);
   vm.runInContext(appSource, context, { filename: "ui/app.js" });
@@ -168,14 +165,13 @@ test("autostart checkbox mirrors the Windows task and toggles it", async () => {
   assert.ok(requests.some((request) => request.url === "/api/autostart/disable" && request.options.method === "POST"));
 });
 
-test("autostart is disabled when the Windows task integration is unavailable", async () => {
+test("autostart is disabled when the service integration is unavailable", async () => {
   const status = {
     phase: "disabled",
     busy: false,
     mode: "local",
-    service: { name: "ChromeTranslateRepair", state: "not_installed" },
     autostart: { enabled: false, supported: false, error: "无法管理开机自启" },
-    capabilities: { toggle: true, recover: true, autostart: false, install: true, start: false, stop: false, restart: false, uninstall: false },
+    capabilities: { toggle: true, recover: true, autostart: false },
   };
   const { context } = createContext("#t=one_time_token", true, status);
   vm.runInContext(appSource, context, { filename: "ui/app.js" });
@@ -201,32 +197,51 @@ test("cancelled Exit sends no host message", async () => {
   assert.deepEqual(hostMessages, []);
 });
 
-test("service mode renders service state and contextual actions", async () => {
+test("service mode keeps the translation toggle and controls the service through it", async () => {
   const status = {
-    phase: "external",
+    phase: "enabled",
     mode: "service",
     busy: false,
-    service: { name: "ChromeTranslateRepair", state: "running" },
-    capabilities: { toggle: false, recover: false, install: false, start: false, stop: true, restart: true, uninstall: false },
+    address: "198.18.0.233:443",
+    ip: "198.18.0.233",
+    autostart: { enabled: false, supported: true },
+    capabilities: { toggle: true, recover: false, autostart: true },
   };
   const { context, requests } = createContext("#t=one_time_token", true, status);
   vm.runInContext(appSource, context, { filename: "ui/app.js" });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(context.document.getElementById("mode-label").textContent, "Windows 服务模式");
-  assert.equal(context.document.getElementById("service-state").textContent, "运行中");
-  assert.equal(context.document.getElementById("toggle").disabled, true);
-  assert.equal(context.document.getElementById("service-stop").disabled, false);
-  assert.equal(context.document.getElementById("service-start").disabled, true);
-  context.document.getElementById("service-stop").click();
+  assert.equal(context.document.getElementById("toggle").disabled, false);
+  assert.equal(context.document.getElementById("toggle").textContent, "关闭翻译");
+  assert.equal(context.document.getElementById("recover").disabled, true);
+  context.document.getElementById("toggle").click();
   await new Promise((resolve) => setImmediate(resolve));
-  assert.ok(requests.some((request) => request.url === "/api/service/stop" && request.options.method === "POST"));
+  assert.ok(requests.some((request) => request.url === "/api/disable" && request.options.method === "POST"));
 });
 
-test("HTML removes Chrome-setting detection and exposes tray preference", () => {
+test("service mode shows a stopped service as translation off", async () => {
+  const status = {
+    phase: "disabled",
+    mode: "service",
+    busy: false,
+    autostart: { enabled: true, supported: true },
+    capabilities: { toggle: true, recover: false, autostart: true },
+  };
+  const { context, requests } = createContext("#t=one_time_token", true, status);
+  vm.runInContext(appSource, context, { filename: "ui/app.js" });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(context.document.getElementById("address").textContent, "由服务管理");
+  assert.equal(context.document.getElementById("toggle").textContent, "开启翻译");
+  context.document.getElementById("toggle").click();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(requests.some((request) => request.url === "/api/enable" && request.options.method === "POST"));
+});
+
+test("HTML removes Chrome-setting detection, service management and exposes tray preference", () => {
   assert.doesNotMatch(htmlSource, /chrome-state|chrome-note|chrome:\/\/settings\/languages/);
+  assert.doesNotMatch(htmlSource, /service-install|service-start|service-stop|service-restart|service-uninstall|高级：使用 Windows 服务/);
   assert.match(htmlSource, /id="minimize-tray"/);
   assert.match(htmlSource, /id="autostart"/);
-  assert.match(htmlSource, /退出或关机时自动还原/);
-  assert.match(htmlSource, /id="service-install"/);
-  assert.match(htmlSource, /高级：使用 Windows 服务/);
+  assert.match(htmlSource, /开机时由 Windows 服务自动开启翻译/);
+  assert.match(htmlSource, /关闭翻译时自动还原/);
 });

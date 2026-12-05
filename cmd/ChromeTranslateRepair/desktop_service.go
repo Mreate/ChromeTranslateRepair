@@ -2,154 +2,119 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"syscall"
 	"time"
 )
 
-type serviceControl interface {
+// serviceOps is the small SCM surface the desktop UI needs. Service
+// installation and removal belong to the MSI, not to the UI.
+type serviceOps interface {
 	Status(context.Context) (serviceStatusSummary, error)
-	Install(context.Context) error
-	Uninstall(context.Context) error
-	Start(context.Context) error
-	Stop(context.Context) error
-	Restart(context.Context) error
+	Start(context.Context) (serviceStatusSummary, error)
+	Stop(context.Context) (serviceStatusSummary, error)
 }
 
-type desktopServiceControl struct {
-	runtime *desktopRuntime
-	cliPath string
-}
+type windowsServiceOps struct{}
 
-func newDesktopServiceControl(runtime *desktopRuntime) *desktopServiceControl {
-	executable, _ := os.Executable()
-	return &desktopServiceControl{
-		runtime: runtime,
-		cliPath: filepath.Join(filepath.Dir(executable), "ChromeTranslateRepair.CLI.exe"),
-	}
-}
-
-func (s *desktopServiceControl) Status(ctx context.Context) (serviceStatusSummary, error) {
+func (windowsServiceOps) Status(ctx context.Context) (serviceStatusSummary, error) {
 	return queryWindowsServiceStatus(ctx)
 }
 
-func (s *desktopServiceControl) Install(ctx context.Context) error {
-	return s.runCLI(ctx, "service", "install")
+func (windowsServiceOps) Start(ctx context.Context) (serviceStatusSummary, error) {
+	return startWindowsService(ctx)
 }
 
-func (s *desktopServiceControl) Uninstall(ctx context.Context) error {
-	if err := s.runCLI(ctx, "service", "uninstall"); err != nil {
-		return err
-	}
-	if s.runtime.Mode() == "service" {
-		return s.runtime.switchToLocal()
-	}
-	return nil
+func (windowsServiceOps) Stop(ctx context.Context) (serviceStatusSummary, error) {
+	return stopWindowsService(ctx)
 }
 
-func (s *desktopServiceControl) Start(ctx context.Context) error {
-	if s.runtime.Mode() == "service" {
-		if err := setWindowsServiceStartType(ctx, "auto"); err != nil {
-			return err
-		}
-		return s.runCLI(ctx, "service", "start")
-	}
-	if err := s.runtime.prepareLocalForService(); err != nil {
-		return err
-	}
-	releaseInstance()
-	if err := setWindowsServiceStartType(ctx, "auto"); err != nil {
-		_ = acquireInstanceQuiet(s.runtime.dataDir)
-		return err
-	}
-	if err := s.runCLI(ctx, "service", "start"); err != nil {
-		_ = acquireInstanceQuiet(s.runtime.dataDir)
-		return err
-	}
-	s.runtime.setServiceOnly(serviceViewController{})
-	return nil
+// serviceRuntimeController exposes the installed service through the same
+// controller interface the UI already uses for local mode. Starting the
+// service enables translation; stopping it restores hosts and certificates.
+type serviceRuntimeController struct {
+	ops     serviceOps
+	dataDir string
 }
 
-func (s *desktopServiceControl) Stop(ctx context.Context) error {
-	if summary, err := s.Status(ctx); err == nil && summary.State == serviceStateNotInstalled {
-		if s.runtime.Mode() == "service" {
-			return s.runtime.switchToLocal()
-		}
-		return nil
-	}
-	if err := s.runCLI(ctx, "service", "stop"); err != nil {
-		return err
-	}
-	if err := setWindowsServiceStartType(ctx, "demand"); err != nil {
-		return err
-	}
-	if s.runtime.Mode() == "service" {
-		return s.runtime.switchToLocal()
-	}
-	return nil
-}
-
-func (s *desktopServiceControl) Restart(ctx context.Context) error {
-	if s.runtime.Mode() == "service" {
-		return s.runCLI(ctx, "service", "restart")
-	}
-	return s.Start(ctx)
-}
-
-func (s *desktopServiceControl) runCLI(ctx context.Context, args ...string) error {
-	command := exec.CommandContext(ctx, s.cliPath, args...)
-	command.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
-	output, err := command.CombinedOutput()
-	if err == nil {
-		return nil
-	}
-	if detail := cliOutputDetail(output); detail != "" {
-		return fmt.Errorf("服务操作失败：%w\n%s", err, detail)
-	}
-	return fmt.Errorf("服务操作失败：%w", err)
-}
-
-func (d *desktopRuntime) prepareLocalForService() error {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+func (c *serviceRuntimeController) Snapshot() runtimeSnapshot {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	_, err := d.Disable(ctx)
-	return err
+	summary, err := c.ops.Status(ctx)
+	if err != nil {
+		if errors.Is(err, errServiceNotInstalled) {
+			return runtimeSnapshot{Phase: phaseFaulted, Failure: errors.New("翻译服务未安装，请重新运行安装程序")}
+		}
+		return runtimeSnapshot{Phase: phaseUnknown, Failure: err}
+	}
+
+	snapshot := runtimeSnapshot{}
+	switch summary.State {
+	case serviceStateRunning:
+		snapshot.Phase = phaseEnabled
+	case serviceStateStartPending, serviceStateContinuePending:
+		snapshot.Phase = phaseEnabling
+	case serviceStateStopPending:
+		snapshot.Phase = phaseDisabling
+	case serviceStateStopped:
+		snapshot.Phase = phaseDisabled
+	case serviceStatePaused, serviceStatePausePending:
+		snapshot.Phase = phaseFaulted
+		snapshot.Failure = errors.New("翻译服务已暂停")
+	case serviceStateNotInstalled:
+		snapshot.Phase = phaseFaulted
+		snapshot.Failure = errors.New("翻译服务未安装，请重新运行安装程序")
+	default:
+		snapshot.Phase = phaseUnknown
+	}
+	if snapshot.Phase == phaseEnabled || snapshot.Phase == phaseEnabling {
+		if marker, err := readActiveMarker(c.dataDir); err == nil {
+			snapshot.Address = marker.Address
+			snapshot.IP = marker.IP
+		}
+	}
+	return snapshot
 }
 
-func (d *desktopRuntime) switchToLocal() error {
-	if err := acquireInstanceQuiet(d.dataDir); err != nil {
-		return fmt.Errorf("无法切换到本地模式：%w", err)
+func (c *serviceRuntimeController) Enable(ctx context.Context) (*activeService, error) {
+	if _, err := c.ops.Start(ctx); err != nil {
+		return nil, err
 	}
-	d.setLocalMode()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if err := d.Recover(ctx); err != nil {
-		return fmt.Errorf("本地模式已恢复，但清理检查失败：%w", err)
+	return nil, nil
+}
+
+func (c *serviceRuntimeController) Disable(ctx context.Context) (bool, error) {
+	if _, err := c.ops.Stop(ctx); err != nil {
+		return false, err
 	}
+	return true, nil
+}
+
+func (c *serviceRuntimeController) Recover(context.Context) error {
 	return nil
 }
 
-type smokeServiceControl struct{}
-
-func (smokeServiceControl) Status(context.Context) (serviceStatusSummary, error) {
-	return serviceStatusSummary{Name: windowsServiceName, State: serviceStateNotInstalled}, nil
-}
-func (smokeServiceControl) Install(context.Context) error {
-	return errors.New("界面冒烟测试模式不会修改服务")
-}
-func (smokeServiceControl) Uninstall(context.Context) error {
-	return errors.New("界面冒烟测试模式不会修改服务")
-}
-func (smokeServiceControl) Start(context.Context) error {
-	return errors.New("界面冒烟测试模式不会修改服务")
-}
-func (smokeServiceControl) Stop(context.Context) error {
-	return errors.New("界面冒烟测试模式不会修改服务")
-}
-func (smokeServiceControl) Restart(context.Context) error {
-	return errors.New("界面冒烟测试模式不会修改服务")
+func readActiveMarker(dataDir string) (activeMarker, error) {
+	var marker activeMarker
+	if dataDir == "" {
+		return marker, errors.New("empty data directory")
+	}
+	const maxMarkerSize = 64 << 10
+	info, err := os.Stat(filepath.Join(dataDir, activeMarkerName))
+	if err != nil {
+		return marker, err
+	}
+	if info.Size() > maxMarkerSize {
+		return marker, errors.New("active marker is too large")
+	}
+	data, err := os.ReadFile(filepath.Join(dataDir, activeMarkerName))
+	if err != nil {
+		return marker, err
+	}
+	if err := json.Unmarshal(data, &marker); err != nil {
+		return marker, err
+	}
+	return marker, nil
 }

@@ -43,7 +43,7 @@ func TestBuildSCInstallArgs(t *testing.T) {
 	if args[binPathIndex] != wantBinPath {
 		t.Fatalf("binPath = %q; want %q", args[binPathIndex], wantBinPath)
 	}
-	for _, pair := range [][2]string{{"start=", "auto"}, {"obj=", "LocalSystem"}, {"type=", "own"}} {
+	for _, pair := range [][2]string{{"start=", "demand"}, {"obj=", "LocalSystem"}, {"type=", "own"}} {
 		found := false
 		for i := 0; i+1 < len(args); i++ {
 			if args[i] == pair[0] && args[i+1] == pair[1] {
@@ -57,6 +57,42 @@ func TestBuildSCInstallArgs(t *testing.T) {
 	}
 	if args[0] != "create" || args[1] != windowsServiceName {
 		t.Fatalf("service identity = %q", args[:2])
+	}
+}
+
+func TestBuildSCConfigArgs(t *testing.T) {
+	args := buildSCConfigArgs(`C:\Program Files\App\ChromeTranslateRepair.CLI.exe`, `C:\ProgramData\ChromeTranslateRepair\state`, "ABCD:0000:0001")
+	if args[0] != "config" || args[1] != windowsServiceName {
+		t.Fatalf("service identity = %q", args[:2])
+	}
+	foundDemand := false
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "start=" && args[i+1] == "demand" {
+			foundDemand = true
+		}
+	}
+	if !foundDemand {
+		t.Fatalf("config args must keep the service manual-start: %q", args)
+	}
+}
+
+func TestParseWindowsServiceStartType(t *testing.T) {
+	tests := []struct {
+		output string
+		want   string
+	}{
+		{"        START_TYPE         : 2   AUTO_START", "auto"},
+		{"        START_TYPE         : 3   DEMAND_START", "demand"},
+		{"        START_TYPE         : 4   DISABLED", "disabled"},
+		{"        启动类型            : 2  AUTO_START", "auto"},
+		{"        启动类型            : 3  DEMAND_START", "demand"},
+		{"        ERROR_CONTROL      : 2   SEVERE\n        START_TYPE         : 3   DEMAND_START", "demand"},
+		{"unexpected output", "unknown"},
+	}
+	for _, test := range tests {
+		if got := parseWindowsServiceStartType(test.output); got != test.want {
+			t.Errorf("parseWindowsServiceStartType(%q) = %q; want %q", test.output, got, test.want)
+		}
 	}
 }
 

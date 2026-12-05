@@ -1,5 +1,17 @@
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
+$appVersion = '0.6.0'
+
+$goSource = Get-Content -Raw -Encoding UTF8 (Join-Path $root 'cmd\ChromeTranslateRepair\main.go')
+$goVersion = [regex]::Match($goSource, 'appVersion\s*=\s*"([^"]+)"').Groups[1].Value
+if ($goVersion -ne $appVersion) {
+    throw "version mismatch: build.ps1 has $appVersion, main.go has $goVersion"
+}
+$desktopProject = Get-Content -Raw -Encoding UTF8 (Join-Path $root 'desktop\ChromeTranslateRepair.Desktop.csproj')
+$desktopVersion = [regex]::Match($desktopProject, '<Version>([^<]+)</Version>').Groups[1].Value
+if ($desktopVersion -ne $appVersion) {
+    throw "version mismatch: build.ps1 has $appVersion, desktop project has $desktopVersion"
+}
 $go = Join-Path $root '.tools\go\bin\go.exe'
 if (-not (Test-Path $go)) {
     $go = (Get-Command go -ErrorAction Stop).Source
@@ -84,13 +96,50 @@ try {
 
     Copy-Item -Path (Join-Path $packageOutput '*') -Destination release -Recurse -Force
     Compress-Archive -Path (Join-Path $packageOutput '*') -DestinationPath release\ChromeTranslateRepair.zip -Force
-    $hashes = Get-FileHash release\ChromeTranslateRepair.exe, release\ChromeTranslateRepair.Backend.exe, release\ChromeTranslateRepair.CLI.exe, release\ChromeTranslateRepair.dll, release\ChromeTranslateRepair.zip -Algorithm SHA256
+
+    # Build the MSI from the allowlisted package. The CLI is also the service
+    # host, so WiX references it explicitly; keep it out of the harvested
+    # directory to avoid a duplicate file entry.
+    $msiPayload = Join-Path $root 'build\msi-payload'
+    if (Test-Path $msiPayload) {
+        Remove-Item $msiPayload -Recurse -Force
+    }
+    New-Item -ItemType Directory -Force $msiPayload | Out-Null
+    Copy-Item -Path (Join-Path $packageOutput '*') -Destination $msiPayload -Recurse -Force
+    $serviceHost = Join-Path $msiPayload 'ChromeTranslateRepair.CLI.exe'
+    if (-not (Test-Path $serviceHost)) {
+        throw 'service host (ChromeTranslateRepair.CLI.exe) is missing from the package'
+    }
+    Remove-Item $serviceHost -Force
+
+    & dotnet tool restore
+    if ($LASTEXITCODE -ne 0) { throw 'dotnet tool restore failed' }
+    & dotnet wix extension add -g WixToolset.UI.wixext/5.0.2
+    if ($LASTEXITCODE -ne 0) { throw 'WiX UI extension restore failed' }
+    $installer = Join-Path $root 'installer\ChromeTranslateRepair.wxs'
+    if (-not (Test-Path $installer)) { throw 'installer\ChromeTranslateRepair.wxs is missing' }
+    $msiPath = Join-Path $root 'release\ChromeTranslateRepair-Setup.msi'
+    & dotnet wix build $installer `
+        -arch x64 `
+        -ext WixToolset.UI.wixext `
+        -culture zh-CN `
+        -d "AppVersion=$appVersion" `
+        -d "PayloadDir=$packageOutput" `
+        -d "MsiPayloadDir=$msiPayload" `
+        -d "BrandingDir=$root\assets\branding" `
+        -d "InstallAssetsDir=$root\installer\assets" `
+        -o $msiPath
+    if ($LASTEXITCODE -ne 0) { throw 'installer build failed' }
+    & dotnet wix msi validate $msiPath
+    if ($LASTEXITCODE -ne 0) { throw 'installer validation failed' }
+
+    $hashes = Get-FileHash release\ChromeTranslateRepair.exe, release\ChromeTranslateRepair.Backend.exe, release\ChromeTranslateRepair.CLI.exe, release\ChromeTranslateRepair.dll, release\ChromeTranslateRepair.zip, release\ChromeTranslateRepair-Setup.msi -Algorithm SHA256
     $hashes | ForEach-Object { "$($_.Hash)  $([IO.Path]::GetFileName($_.Path))" } | Set-Content release\SHA256SUMS.txt -Encoding ascii
 
     if (Test-Path release\data) {
-        Write-Warning 'release\data exists (portable runtime data); it is preserved locally but excluded from ChromeTranslateRepair.zip.'
+        Write-Warning 'release\data exists (portable runtime data); it is preserved locally but excluded from the distributable package and MSI.'
     }
-    Write-Host 'Built release\ChromeTranslateRepair.exe (.NET shell), ChromeTranslateRepair.Backend.exe, ChromeTranslateRepair.CLI.exe, and ChromeTranslateRepair.zip'
+    Write-Host 'Built release\ChromeTranslateRepair-Setup.msi (installer), ChromeTranslateRepair.zip (portable/dev), and the runtime binaries.'
 } finally {
     Pop-Location
 }

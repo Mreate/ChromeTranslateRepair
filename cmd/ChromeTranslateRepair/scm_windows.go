@@ -114,6 +114,10 @@ func runSC(ctx context.Context, args ...string) (string, error) {
 	return decoded, fmt.Errorf("sc.exe %s failed: %w", args[0], err)
 }
 
+func defaultServiceDataDir() string {
+	return filepath.Join(programDataDirectory(), appName, "state")
+}
+
 func setWindowsServiceStartType(ctx context.Context, startType string) error {
 	if startType != "auto" && startType != "demand" {
 		return fmt.Errorf("unsupported service start type %q", startType)
@@ -122,17 +126,87 @@ func setWindowsServiceStartType(ctx context.Context, startType string) error {
 	return err
 }
 
+func queryWindowsServiceStartType(ctx context.Context) (string, error) {
+	output, err := runSC(ctx, "qc", windowsServiceName)
+	if err != nil {
+		return "", err
+	}
+	return parseWindowsServiceStartType(output), nil
+}
+
+func parseWindowsServiceStartType(output string) string {
+	// The value tokens are stable across locales; prefer them over numeric
+	// codes, which could also appear on unrelated lines.
+	for _, line := range strings.Split(output, "\n") {
+		upper := strings.ToUpper(line)
+		switch {
+		case strings.Contains(upper, "AUTO_START"):
+			return "auto"
+		case strings.Contains(upper, "DEMAND_START"):
+			return "demand"
+		case strings.Contains(upper, "DISABLED"):
+			return "disabled"
+		}
+	}
+	// sc.exe localizes the label but not the numeric Win32 start type.
+	for _, line := range strings.Split(output, "\n") {
+		upper := strings.ToUpper(line)
+		if !strings.Contains(upper, "START_TYPE") && !strings.Contains(line, "启动类型") {
+			continue
+		}
+		colon := strings.IndexByte(line, ':')
+		if colon < 0 {
+			continue
+		}
+		fields := strings.Fields(line[colon+1:])
+		if len(fields) == 0 {
+			continue
+		}
+		switch fields[0] {
+		case "2":
+			return "auto"
+		case "3":
+			return "demand"
+		case "4":
+			return "disabled"
+		}
+	}
+	return "unknown"
+}
+
 func installWindowsService(ctx context.Context, executable, dataDir, dataID string) error {
-	_, err := runSC(ctx, buildSCInstallArgs(executable, dataDir, dataID)...)
+	summary, err := queryWindowsServiceStatus(ctx)
+	if errors.Is(err, errServiceNotInstalled) {
+		_, err = runSC(ctx, buildSCInstallArgs(executable, dataDir, dataID)...)
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	if summary.State != serviceStateStopped {
+		if _, err := stopWindowsService(ctx); err != nil {
+			return err
+		}
+	}
+	_, err = runSC(ctx, buildSCConfigArgs(executable, dataDir, dataID)...)
 	return err
 }
 
 func buildSCInstallArgs(executable, dataDir, dataID string) []string {
+	return append([]string{"create", windowsServiceName},
+		buildSCCommonArgs(executable, dataDir, dataID)...)
+}
+
+func buildSCConfigArgs(executable, dataDir, dataID string) []string {
+	return append([]string{"config", windowsServiceName},
+		buildSCCommonArgs(executable, dataDir, dataID)...)
+}
+
+func buildSCCommonArgs(executable, dataDir, dataID string) []string {
 	binPath := quoteWindowsArg(executable) + " --service --data-dir " + quoteWindowsArg(dataDir) + " --data-id " + quoteWindowsArg(dataID)
 	return []string{
-		"create", windowsServiceName,
 		"type=", "own",
-		"start=", "auto",
+		"start=", "demand",
 		"error=", "normal",
 		"binPath=", binPath,
 		"DisplayName=", windowsServiceDisplayName,

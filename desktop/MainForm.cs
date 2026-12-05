@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Drawing;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -18,7 +19,7 @@ internal sealed class MainForm : Form
     {
         Dock = DockStyle.Top,
         Height = 44,
-        Text = "正在启动本地管理服务…",
+        Text = "正在启动管理界面…",
         TextAlign = ContentAlignment.MiddleCenter,
         ForeColor = System.Drawing.Color.FromArgb(90, 90, 90),
     };
@@ -52,15 +53,17 @@ internal sealed class MainForm : Form
         var exitItem = new ToolStripMenuItem("退出程序");
         exitItem.Click += (_, _) => ConfirmAndQuit();
         _trayMenu.Items.AddRange(new ToolStripItem[] { openItem, exitItem });
+        var appIcon = LoadAppIcon();
         _trayIcon = new NotifyIcon
         {
-            Icon = SystemIcons.Application,
+            Icon = appIcon,
             Text = "Chrome 翻译修复",
             ContextMenuStrip = _trayMenu,
             Visible = false,
         };
         _trayIcon.DoubleClick += (_, _) => RestoreFromTray();
 
+        Icon = appIcon;
         Text = "Chrome 翻译修复";
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new System.Drawing.Size(760, 560);
@@ -116,7 +119,7 @@ internal sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            ShowFailure("无法启动本地管理服务", ex);
+            ShowFailure("无法启动管理界面", ex);
         }
     }
 
@@ -234,24 +237,64 @@ internal sealed class MainForm : Form
             return configuredPath;
         }
 
-        var portable = Path.Combine(AppContext.BaseDirectory, "data");
+        // An installed copy lives under Program Files, where per-user UI state
+        // must not be written. A portable/debug copy keeps its data beside the
+        // executable when that directory is writable.
+        var baseDir = AppContext.BaseDirectory;
+        if (!IsUnderDirectory(baseDir, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)) &&
+            !IsUnderDirectory(baseDir, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)))
+        {
+            var portable = Path.Combine(baseDir, "data");
+            try
+            {
+                Directory.CreateDirectory(portable);
+                var probe = Path.Combine(portable, $".ctr-shell-write-{Guid.NewGuid():N}");
+                File.WriteAllText(probe, string.Empty);
+                File.Delete(probe);
+                return portable;
+            }
+            catch (Exception)
+            {
+                // Fall through to the per-user location below.
+            }
+        }
+
+        // The UI backend is a per-user process; keep its URL, logs and error
+        // reports out of the machine-wide install directory.
+        var uiData = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "ChromeTranslateRepair",
+            "ui");
+        Directory.CreateDirectory(uiData);
+        return uiData;
+    }
+
+    private static Icon LoadAppIcon()
+    {
         try
         {
-            Directory.CreateDirectory(portable);
-            var probe = Path.Combine(portable, $".ctr-shell-write-{Guid.NewGuid():N}");
-            File.WriteAllText(probe, string.Empty);
-            File.Delete(probe);
-            return portable;
+            var executable = Environment.ProcessPath ?? Application.ExecutablePath;
+            return Icon.ExtractAssociatedIcon(executable) ?? SystemIcons.Application;
         }
         catch (Exception)
         {
-            var fallback = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "ChromeTranslateRepair",
-                "portable-data");
-            Directory.CreateDirectory(fallback);
-            return fallback;
+            return SystemIcons.Application;
         }
+    }
+
+    private static bool IsUnderDirectory(string path, string root)
+    {
+        if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(root))
+        {
+            return false;
+        }
+
+        var fullPath = Path.GetFullPath(path);
+        var fullRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            + Path.DirectorySeparatorChar;
+        return fullPath.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(fullPath.TrimEnd(Path.DirectorySeparatorChar), fullRoot.TrimEnd(Path.DirectorySeparatorChar),
+                   StringComparison.OrdinalIgnoreCase);
     }
 
     internal static bool TryParseUiUrl(string? value, out Uri uri, out string token)
@@ -469,7 +512,7 @@ internal sealed class MainForm : Form
         if (_allowClose || _quitStarted) return;
         var answer = MessageBox.Show(
             this,
-            "确定退出吗？本地翻译会清理；Windows 服务不受影响。",
+            "确定退出吗？退出管理界面不会停止 Windows 服务；如需关闭翻译，请先在界面中关闭翻译。",
             "退出 Chrome 翻译修复",
             MessageBoxButtons.YesNo,
             MessageBoxIcon.Question,

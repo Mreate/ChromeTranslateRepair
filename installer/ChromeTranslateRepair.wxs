@@ -1,0 +1,167 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package
+      Name="Chrome 翻译修复"
+      Manufacturer="Mreate"
+      Version="$(var.AppVersion)"
+      UpgradeCode="5114C29A-5444-4949-86B1-69CBD76323DF"
+      Scope="perMachine"
+      Language="2052">
+
+    <MajorUpgrade
+        DowngradeErrorMessage="已安装更新版本的 Chrome 翻译修复，请先在“应用和功能”中卸载。"
+        Schedule="afterInstallInitialize" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <!-- Full Chinese install wizard: welcome, license, install directory,
+         ready, progress and finish; the same dialogs also handle uninstall. -->
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.InstallAssetsDir)\license.rtf" />
+    <WixVariable Id="WixUIBannerBmp" Value="$(var.InstallAssetsDir)\wix-banner.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="$(var.InstallAssetsDir)\wix-dialog.bmp" />
+
+    <Icon Id="AppIcon" SourceFile="$(var.BrandingDir)\app.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+
+    <Property Id="ARPNOREPAIR" Value="1" />
+    <Property Id="ARPCOMMENTS" Value="Chrome 整页翻译由 Windows 服务转发到 Edge 翻译。" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="ChromeTranslateRepair" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="CommonAppDataFolder">
+      <Directory Id="CompanyDataFolder" Name="ChromeTranslateRepair">
+        <Directory Id="ServiceDataFolder" Name="state" />
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ProgramMenuDir" Name="Chrome 翻译修复" />
+    </StandardDirectory>
+
+    <!-- The CLI binary is listed explicitly so it can be the service host.
+         The build stages every other payload file in MsiPayloadDir. -->
+    <ComponentGroup Id="Payload" Directory="INSTALLFOLDER">
+      <Files Include="$(var.MsiPayloadDir)\**" />
+    </ComponentGroup>
+
+    <Component Id="ServiceComponent" Directory="INSTALLFOLDER" Guid="*">
+      <File Id="ServiceExe" Source="$(var.PayloadDir)\ChromeTranslateRepair.CLI.exe" KeyPath="yes" />
+      <ServiceInstall
+          Id="ServiceInstaller"
+          Name="ChromeTranslateRepair"
+          DisplayName="Chrome Translate Repair"
+          Description="Chrome 翻译修复后台服务"
+          Type="ownProcess"
+          Start="demand"
+          ErrorControl="normal"
+          Account="LocalSystem"
+          Arguments="--service --data-dir &quot;[ServiceDataFolder]&quot;" />
+      <ServiceControl
+          Id="ServiceController"
+          Name="ChromeTranslateRepair"
+          Stop="both"
+          Remove="uninstall"
+          Wait="yes" />
+    </Component>
+
+    <Component Id="ServiceDataComponent" Directory="ServiceDataFolder" Guid="*">
+      <CreateFolder />
+      <RegistryValue
+          Root="HKLM"
+          Key="Software\ChromeTranslateRepair"
+          Name="ServiceDataDir"
+          Type="string"
+          Value="[ServiceDataFolder]"
+          KeyPath="yes" />
+    </Component>
+
+    <Component Id="StartMenuShortcut" Directory="ProgramMenuDir" Guid="*">
+      <Shortcut
+          Id="StartMenuShortcut"
+          Name="Chrome 翻译修复"
+          Target="[INSTALLFOLDER]ChromeTranslateRepair.exe"
+          WorkingDirectory="INSTALLFOLDER"
+          Description="打开 Chrome 翻译修复管理界面"
+          Icon="AppIcon" />
+      <Shortcut
+          Id="UninstallShortcut"
+          Name="卸载 Chrome 翻译修复"
+          Target="[SystemFolder]msiexec.exe"
+          Arguments="/x [ProductCode]"
+          Description="卸载 Chrome 翻译修复并删除 Windows 服务"
+          Icon="AppIcon" />
+      <RemoveFolder Id="RemoveProgramMenuDir" On="uninstall" />
+      <RegistryValue
+          Root="HKCU"
+          Key="Software\ChromeTranslateRepair"
+          Name="StartMenuShortcut"
+          Type="integer"
+          Value="1"
+          KeyPath="yes" />
+    </Component>
+
+    <Feature Id="MainFeature" Title="Chrome 翻译修复" Level="1">
+      <ComponentGroupRef Id="Payload" />
+      <ComponentRef Id="ServiceComponent" />
+      <ComponentRef Id="ServiceDataComponent" />
+      <ComponentRef Id="StartMenuShortcut" />
+    </Feature>
+
+    <!-- The UI and its backend are per-user processes; close them before an
+         upgrade or uninstall tries to replace/remove their files. -->
+    <CustomAction
+        Id="CloseDesktopUI"
+        Directory="SystemFolder"
+        ExeCommand="taskkill.exe /F /T /IM ChromeTranslateRepair.exe"
+        Execute="immediate"
+        Impersonate="yes"
+        Return="ignore" />
+    <CustomAction
+        Id="CloseDesktopBackend"
+        Directory="SystemFolder"
+        ExeCommand="taskkill.exe /F /IM ChromeTranslateRepair.Backend.exe"
+        Execute="immediate"
+        Impersonate="yes"
+        Return="ignore" />
+
+    <!-- Remove the logon task used by the previous portable build. -->
+    <CustomAction
+        Id="RemoveLegacyAutostart"
+        Directory="SystemFolder"
+        ExeCommand="schtasks.exe /Delete /TN ChromeTranslateRepair /F"
+        Execute="deferred"
+        Impersonate="no"
+        Return="ignore" />
+
+    <!-- Remove a service left by an older/manual install before MSI registers
+         its own service entry. The new CLI understands the old service name. -->
+    <CustomAction
+        Id="RemoveExistingService"
+        FileRef="ServiceExe"
+        ExeCommand="service uninstall"
+        Execute="deferred"
+        Impersonate="no"
+        Return="check" />
+
+    <!-- Best-effort cleanup after the service is stopped but before the files
+         are removed. Keeps the program data directory for diagnostics. -->
+    <CustomAction
+        Id="CleanupResidual"
+        FileRef="ServiceExe"
+        ExeCommand="stop --service-data"
+        Execute="deferred"
+        Impersonate="no"
+        Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="CloseDesktopUI" Before="InstallValidate" Condition="1" />
+      <Custom Action="CloseDesktopBackend" Before="InstallValidate" Condition="1" />
+      <Custom Action="RemoveLegacyAutostart" Before="InstallServices" Condition="1" />
+      <Custom Action="RemoveExistingService" Before="InstallServices" Condition='NOT REMOVE~="ALL"' />
+      <Custom Action="CleanupResidual" Before="RemoveFiles" Condition='REMOVE~="ALL"' />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

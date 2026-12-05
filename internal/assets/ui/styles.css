@@ -126,11 +126,6 @@ h1 { margin: 14px 0 10px; max-width: 620px; font-size: clamp(27px, 4.5vw, 42px);
 .preference-toggle strong { display: block; font-size: 14px; line-height: 1.4; }
 .preference-toggle small { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .settings .preference-toggle + .preference-toggle { border-top: 1px solid var(--border); padding-top: 14px; }
-.advanced { margin-top: 18px; padding: 18px 24px; }
-.advanced summary { cursor: pointer; font-weight: 650; }
-.advanced[open] summary { margin-bottom: 14px; }
-.advanced .section-heading h2 { font-size: 16px; }
-.service-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
 .guide { padding: 24px 28px; }
 .section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .section-heading h2 { margin: 0; font-size: 18px; }
@@ -155,7 +150,7 @@ footer { padding: 24px 8px 0; color: var(--muted); font-size: 12px; text-align: 
   .page { width: min(100% - 24px, 1040px); padding-top: 16px; }
   .brand small { display: none; }
   .hero { padding: 22px 18px; }
-  .guide, .diagnostics, .advanced { padding: 20px 18px; }
+  .guide, .diagnostics { padding: 20px 18px; }
 }
 @media (prefers-reduced-motion: reduce) { .progress span { animation: none; width: 100%; } }
 @media (forced-colors: active) { .card, button { border: 1px solid CanvasText; } }

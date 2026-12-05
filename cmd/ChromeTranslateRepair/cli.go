@@ -45,9 +45,10 @@ const (
 )
 
 type cliOptions struct {
-	dataDir string
-	dataID  string
-	json    bool
+	dataDir     string
+	dataID      string
+	serviceData bool
+	json        bool
 }
 
 const cliUsage = `Chrome 翻译修复 · 命令行工具
@@ -59,8 +60,6 @@ const cliUsage = `Chrome 翻译修复 · 命令行工具
   start                 开启翻译（前台运行；按 Ctrl+C 停止并自动清理，需要管理员）
   stop                  停止翻译；Windows 服务正在运行时会先停止服务（需要管理员）
   status                查看运行状态（只读）
-  service <操作>        管理 Windows 服务（需要管理员）
-                        操作：install / uninstall / start / stop / restart
   help                  显示本帮助
 
 选项：
@@ -71,7 +70,6 @@ const cliUsage = `Chrome 翻译修复 · 命令行工具
 示例：
   ChromeTranslateRepair.CLI.exe status
   ChromeTranslateRepair.CLI.exe status --json
-  ChromeTranslateRepair.CLI.exe service install
 `
 
 var (
@@ -136,7 +134,7 @@ func parseSubcommand(args []string) (cliOptions, cliAction, bool, error) {
 		}
 		rest = args[2:]
 	default:
-		return opts, cliNone, true, fmt.Errorf("无法识别的命令 %q；可用命令：start / stop / status / service / help", command)
+		return opts, cliNone, true, fmt.Errorf("无法识别的命令 %q；可用命令：start / stop / status / help", command)
 	}
 	if err := parseCommonOptions(&opts, rest); err != nil {
 		return opts, cliNone, true, err
@@ -166,6 +164,7 @@ func parseCommonOptions(opts *cliOptions, args []string) error {
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&opts.dataDir, "data-dir", "", "")
 	fs.StringVar(&opts.dataID, "data-id", "", "")
+	fs.BoolVar(&opts.serviceData, "service-data", false, "")
 	fs.BoolVar(&opts.json, "json", false, "")
 	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("无法识别的参数：%v；请运行 help 查看用法", err)
@@ -240,7 +239,7 @@ func runCLI(args []string) (exitCode int, handled bool) {
 			}
 			return exitOK, true
 		}
-		if strings.TrimSpace(opts.dataDir) == "" {
+		if strings.TrimSpace(opts.dataDir) == "" && !opts.serviceData {
 			snapshot := runtimeSnapshot{Phase: phaseUnknown}
 			if err := writeRuntimeStatus(cliStdout, snapshot, "", serviceSummary, opts.json); err != nil {
 				writeCLIError(cliStderr, err)
@@ -354,7 +353,7 @@ func runServiceCLIAction(ctx context.Context, action cliAction, opts cliOptions)
 	switch action {
 	case cliInstallService:
 		if strings.TrimSpace(opts.dataDir) == "" {
-			opts.dataDir = filepath.Join(programDataDirectory(), appName, "state")
+			opts.dataDir = defaultServiceDataDir()
 		}
 		_, dataDir, cleanup, err := prepareCLIController(opts)
 		if err != nil {
@@ -392,6 +391,9 @@ func runServiceCLIAction(ctx context.Context, action cliAction, opts cliOptions)
 
 func prepareCLIController(opts cliOptions) (*runtimeController, string, func(), error) {
 	dataDir := strings.TrimSpace(opts.dataDir)
+	if dataDir == "" && opts.serviceData {
+		dataDir = defaultServiceDataDir()
+	}
 	if dataDir == "" {
 		dataDir = portableDataDir()
 	}

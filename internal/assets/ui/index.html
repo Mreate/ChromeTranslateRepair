@@ -60,34 +60,17 @@
             <input id="autostart" type="checkbox" />
             <span>
               <strong>开机自动启动</strong>
-              <small>登录 Windows 后自动在通知区域运行，不打开主窗口。</small>
+              <small>开机时由 Windows 服务自动开启翻译，无需登录，也不弹 UAC。</small>
             </span>
           </label>
         </article>
       </section>
 
-      <details class="card advanced">
-        <summary>高级：使用 Windows 服务</summary>
-        <p class="muted">服务适合需要在登录前运行翻译的高级用户；普通用户建议使用上方的“开机自动启动”。</p>
-        <div class="section-heading">
-          <h2 id="service-title">Windows 服务</h2>
-          <span id="service-state" class="badge neutral">检测中</span>
-        </div>
-        <p id="service-note" class="muted">安装后可在登录前自动运行；启动服务前会先关闭本地翻译。</p>
-        <div class="service-actions">
-          <button id="service-install" class="secondary" type="button">安装服务</button>
-          <button id="service-start" class="secondary" type="button">启动服务</button>
-          <button id="service-stop" class="secondary" type="button">停止服务</button>
-          <button id="service-restart" class="secondary" type="button">重启服务</button>
-          <button id="service-uninstall" class="text-button" type="button">卸载服务</button>
-        </div>
-      </details>
-
       <section class="card guide" aria-labelledby="guide-title">
         <div class="section-heading"><h2 id="guide-title">使用前检查</h2><span>2 项</span></div>
         <ol class="checklist">
           <li><span class="check-icon">1</span><div><strong>首次开启后重启 Chrome</strong><p>浏览器会缓存翻译服务状态，完全退出再启动即可。</p></div></li>
-          <li><span class="check-icon">2</span><div><strong>退出或关机时自动还原</strong><p>hosts、临时根证书和回环地址会在退出或关机时恢复。</p></div></li>
+          <li><span class="check-icon">2</span><div><strong>关闭翻译时自动还原</strong><p>hosts、临时根证书和回环地址会在关闭翻译（停止服务）时恢复。</p></div></li>
         </ol>
       </section>
 

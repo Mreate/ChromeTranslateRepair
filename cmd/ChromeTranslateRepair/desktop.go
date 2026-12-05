@@ -47,17 +47,6 @@ func (smokeController) Enable(context.Context) (*activeService, error) {
 func (smokeController) Disable(context.Context) (bool, error) { return false, nil }
 func (smokeController) Recover(context.Context) error         { return nil }
 
-type serviceViewController struct{}
-
-func (serviceViewController) Snapshot() runtimeSnapshot { return runtimeSnapshot{Phase: phaseExternal} }
-func (serviceViewController) Enable(context.Context) (*activeService, error) {
-	return nil, errors.New("Windows 服务正在管理翻译，请先停止服务再使用本地模式")
-}
-func (serviceViewController) Disable(context.Context) (bool, error) {
-	return false, errors.New("Windows 服务正在管理翻译，请使用服务操作")
-}
-func (serviceViewController) Recover(context.Context) error { return nil }
-
 func (d *desktopRuntime) currentController() controllerAPI {
 	d.modeMu.RLock()
 	defer d.modeMu.RUnlock()
@@ -90,20 +79,6 @@ func (d *desktopRuntime) Mode() string {
 		return "service"
 	}
 	return "local"
-}
-
-func (d *desktopRuntime) setServiceOnly(controller controllerAPI) {
-	d.modeMu.Lock()
-	d.controller = controller
-	d.serviceOnly = true
-	d.modeMu.Unlock()
-}
-
-func (d *desktopRuntime) setLocalMode() {
-	d.modeMu.Lock()
-	d.controller = defaultController
-	d.serviceOnly = false
-	d.modeMu.Unlock()
 }
 
 func readLogTail(path string) string {
@@ -267,11 +242,18 @@ func runDesktopBackend(dataDir string, smoke bool, serviceOnly bool, parentPID i
 		showError("Chrome 翻译修复", fmtDesktopError(err))
 		return
 	}
+	var service serviceOps
+	var autostart autostartControl = smokeAutostart{}
+	if !smoke {
+		service = windowsServiceOps{}
+		autostart = newWindowsAutostart()
+	}
+
 	d := &desktopRuntime{hwnd: hwnd, dataDir: dataDir, smoke: smoke, parentPID: parentPID, parentCreated: parentCreated, controller: defaultController}
 	if smoke {
 		d.controller = smokeController{}
 	} else if serviceOnly {
-		d.controller = serviceViewController{}
+		d.controller = &serviceRuntimeController{ops: service, dataDir: defaultServiceDataDir()}
 		d.serviceOnly = true
 	}
 	desktopInstance = d
@@ -281,15 +263,15 @@ func runDesktopBackend(dataDir string, smoke bool, serviceOnly bool, parentPID i
 		log.Printf("警告：无法允许跨权限窗口激活消息：%v", filterErr)
 	}
 
-	var services serviceControl = smokeServiceControl{}
-	var autostart autostartControl = smokeAutostart{}
-	if !smoke {
-		services = newDesktopServiceControl(d)
-		autostart = newWindowsAutostart()
-	}
-	ui := newWebUI(d, services, autostart, func() string {
+	logs := func() string {
 		return readLogTail(filepath.Join(dataDir, "portable.log"))
-	}, d.requestClose)
+	}
+	if serviceOnly {
+		logs = func() string {
+			return readLogTail(filepath.Join(defaultServiceDataDir(), "portable.log"))
+		}
+	}
+	ui := newWebUI(d, autostart, logs, d.requestClose)
 	if smoke {
 		ui.token = "smoke"
 	}

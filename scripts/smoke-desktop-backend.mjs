@@ -45,15 +45,14 @@ try {
   assert.equal(status.busy, false);
   assert.equal(status.mode, "local");
   assert.equal(status.chrome, undefined);
-  assert.equal(status.service.state, "not_installed");
-  assert.equal(status.capabilities.install, true);
+  assert.equal(status.service, undefined);
+  assert.equal(status.capabilities.toggle, true);
+  assert.equal(status.capabilities.install, undefined);
   assert.equal(status.autostart.supported, false);
   assert.equal(status.capabilities.autostart, false);
 
-  const serviceResponse = await fetch(new URL("/api/service", uri), { headers });
-  assert.equal(serviceResponse.status, 200);
-  const serviceStatus = await serviceResponse.json();
-  assert.equal(serviceStatus.service.state, "not_installed");
+  const serviceResponse = await fetch(new URL("/api/service/start", uri), { method: "POST", headers });
+  assert.equal(serviceResponse.status, 404);
 
   const quitResponse = await fetch(new URL("/api/quit", uri), { method: "POST", headers });
   assert.equal(quitResponse.status, 200);
@@ -63,6 +62,9 @@ try {
   console.log("desktop backend handshake and clean exit: ok");
 } finally {
   clearTimeout(timeout);
-  if (backend.exitCode === null) backend.kill();
+  if (backend.exitCode === null) {
+    backend.kill();
+    await exited.catch(() => {});
+  }
   rmSync(dataDir, { recursive: true, force: true });
 }

@@ -2,27 +2,17 @@ package main
 
 import (
 	"context"
-	"encoding/xml"
 	"errors"
 	"fmt"
-	"io"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
-const (
-	autostartTaskName       = "ChromeTranslateRepair"
-	autostartExecutableName = "ChromeTranslateRepair.exe"
-	autostartMinimizedFlag  = "--minimized"
-	autostartCacheTTL       = 5 * time.Second
-)
+const autostartCacheTTL = 5 * time.Second
 
-// autostartStatus describes the current-user logon task used for auto-start.
+// autostartStatus describes whether the installed service is configured to
+// start automatically at boot. The service is the single owner of translation
+// state, so "auto start" is simply the service start type.
 type autostartStatus struct {
 	Enabled   bool   `json:"enabled"`
 	Supported bool   `json:"supported"`
@@ -39,47 +29,17 @@ type windowsAutostart struct {
 	cached    autostartStatus
 	checkedAt time.Time
 
-	taskName string
-	exePath  string
-	run      func(context.Context, ...string) (string, error)
-	exists   func() bool
+	queryStatus    func(context.Context) (serviceStatusSummary, error)
+	queryStartType func(context.Context) (string, error)
+	setStartType   func(context.Context, string) error
 }
 
 func newWindowsAutostart() *windowsAutostart {
-	exePath, _ := autostartExecutablePath()
 	return &windowsAutostart{
-		taskName: autostartTaskName,
-		exePath:  exePath,
-		run:      runSchtasks,
-		exists:   func() bool { return autostartTaskExists(autostartTaskName) },
+		queryStatus:    queryWindowsServiceStatus,
+		queryStartType: queryWindowsServiceStartType,
+		setStartType:   setWindowsServiceStartType,
 	}
-}
-
-// autostartExecutablePath returns the desktop shell next to the backend. The
-// backend can run from a temporary folder during smoke tests, in which case no
-// shell is present and autostart is reported as unavailable.
-func autostartExecutablePath() (string, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	candidate := filepath.Join(filepath.Dir(exe), autostartExecutableName)
-	if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-		return candidate, nil
-	}
-	if strings.EqualFold(filepath.Base(exe), autostartExecutableName) {
-		return exe, nil
-	}
-	return "", fmt.Errorf("找不到桌面程序 %s", candidate)
-}
-
-func autostartTaskFile(taskName string) string {
-	return filepath.Join(systemWindowsDirectory(), "System32", "Tasks", taskName)
-}
-
-func autostartTaskExists(taskName string) bool {
-	_, err := os.Stat(autostartTaskFile(taskName))
-	return err == nil
 }
 
 func (a *windowsAutostart) Status(ctx context.Context) autostartStatus {
@@ -104,119 +64,32 @@ func (a *windowsAutostart) store(status autostartStatus) {
 }
 
 func (a *windowsAutostart) query(ctx context.Context) autostartStatus {
-	if !a.exists() {
-		return autostartStatus{Supported: true}
+	if _, err := a.queryStatus(ctx); err != nil {
+		if errors.Is(err, errServiceNotInstalled) {
+			return autostartStatus{Error: "翻译服务未安装，请重新运行安装程序"}
+		}
+		return autostartStatus{Supported: true, Error: err.Error()}
 	}
-	output, err := a.run(ctx, "/Query", "/TN", a.taskName, "/XML")
+	startType, err := a.queryStartType(ctx)
 	if err != nil {
 		return autostartStatus{Supported: true, Error: err.Error()}
 	}
-	task, err := parseAutostartTask(output)
-	if err != nil {
-		return autostartStatus{Supported: true, Error: err.Error()}
-	}
-	enabled := (task.Settings.Enabled == nil || *task.Settings.Enabled) &&
-		sameAutostartTarget(task.Command(), a.exePath) &&
-		strings.Contains(strings.ToLower(task.Arguments()), autostartMinimizedFlag)
-	return autostartStatus{Enabled: enabled, Supported: true}
+	return autostartStatus{Enabled: startType == "auto", Supported: true}
 }
 
 func (a *windowsAutostart) Set(ctx context.Context, enabled bool) error {
+	startType := "demand"
 	if enabled {
-		exe := a.exePath
-		if exe == "" {
-			path, err := autostartExecutablePath()
-			if err != nil {
-				return err
-			}
-			exe = path
-			a.exePath = path
+		startType = "auto"
+	}
+	if err := a.setStartType(ctx, startType); err != nil {
+		if errors.Is(err, errServiceNotInstalled) {
+			return errors.New("翻译服务未安装，请重新运行安装程序")
 		}
-		action := `"` + exe + `" ` + autostartMinimizedFlag
-		if _, err := a.run(ctx, "/Create", "/F", "/SC", "ONLOGON", "/RL", "HIGHEST", "/TN", a.taskName, "/TR", action); err != nil {
-			return fmt.Errorf("开启开机自启失败：%w", err)
-		}
-		a.store(autostartStatus{Enabled: true, Supported: true})
-		return nil
+		return fmt.Errorf("设置开机自启失败：%w", err)
 	}
-	if !a.exists() {
-		a.store(autostartStatus{Supported: true})
-		return nil
-	}
-	if _, err := a.run(ctx, "/Delete", "/F", "/TN", a.taskName); err != nil {
-		return fmt.Errorf("关闭开机自启失败：%w", err)
-	}
-	a.store(autostartStatus{Supported: true})
+	a.store(autostartStatus{Enabled: enabled, Supported: true})
 	return nil
-}
-
-type autostartTask struct {
-	Actions struct {
-		Exec []struct {
-			Command   string `xml:"Command"`
-			Arguments string `xml:"Arguments"`
-		} `xml:"Exec"`
-	} `xml:"Actions"`
-	Settings struct {
-		Enabled *bool `xml:"Enabled"`
-	} `xml:"Settings"`
-}
-
-func (t autostartTask) Command() string {
-	if len(t.Actions.Exec) == 0 {
-		return ""
-	}
-	return strings.TrimSpace(t.Actions.Exec[0].Command)
-}
-
-func (t autostartTask) Arguments() string {
-	if len(t.Actions.Exec) == 0 {
-		return ""
-	}
-	return strings.TrimSpace(t.Actions.Exec[0].Arguments)
-}
-
-func parseAutostartTask(output string) (autostartTask, error) {
-	output = strings.TrimSpace(strings.TrimPrefix(output, utf8BOM))
-	if output == "" {
-		return autostartTask{}, errors.New("任务计划返回为空")
-	}
-	var task autostartTask
-	decoder := xml.NewDecoder(strings.NewReader(output))
-	// schtasks declares UTF-16 in the XML prolog; the bytes are already decoded
-	// to a UTF-8 Go string by decodeWindowsToolOutput.
-	decoder.CharsetReader = func(_ string, input io.Reader) (io.Reader, error) {
-		return input, nil
-	}
-	if err := decoder.Decode(&task); err != nil {
-		return autostartTask{}, fmt.Errorf("解析开机自启任务失败：%w", err)
-	}
-	return task, nil
-}
-
-func sameAutostartTarget(command, exePath string) bool {
-	if command == "" || exePath == "" {
-		return false
-	}
-	return strings.EqualFold(filepath.Clean(command), filepath.Clean(exePath))
-}
-
-func runSchtasks(ctx context.Context, args ...string) (string, error) {
-	path := filepath.Join(systemWindowsDirectory(), "System32", "schtasks.exe")
-	if _, err := os.Stat(path); err != nil {
-		return "", fmt.Errorf("找不到 schtasks.exe：%w", err)
-	}
-	command := exec.CommandContext(ctx, path, args...)
-	command.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
-	output, err := command.CombinedOutput()
-	decoded := decodeWindowsToolOutput(output)
-	if err != nil {
-		if detail := windowsOutputDetail(output); detail != "" {
-			return decoded, fmt.Errorf("schtasks %s 失败：%w\n%s", args[0], err, detail)
-		}
-		return decoded, fmt.Errorf("schtasks %s 失败：%w", args[0], err)
-	}
-	return decoded, nil
 }
 
 type smokeAutostart struct{}

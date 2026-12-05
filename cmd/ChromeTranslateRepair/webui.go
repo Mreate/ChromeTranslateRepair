@@ -29,7 +29,6 @@ type controllerAPI interface {
 
 type webUI struct {
 	controller controllerAPI
-	services   serviceControl
 	autostart  autostartControl
 	logs       func() string
 	quit       func()
@@ -39,8 +38,8 @@ type webUI struct {
 	lastError  string
 }
 
-func newWebUI(controller controllerAPI, services serviceControl, autostart autostartControl, logs func() string, quit func()) *webUI {
-	return &webUI{controller: controller, services: services, autostart: autostart, logs: logs, quit: quit, token: randomToken()}
+func newWebUI(controller controllerAPI, autostart autostartControl, logs func() string, quit func()) *webUI {
+	return &webUI{controller: controller, autostart: autostart, logs: logs, quit: quit, token: randomToken()}
 }
 
 func randomToken() string {
@@ -90,16 +89,6 @@ func errorText(err error) string {
 
 func (u *webUI) status() map[string]any {
 	snapshot := u.controller.Snapshot()
-	service := serviceStatusSummary{Name: windowsServiceName, State: serviceStateNotInstalled}
-	if u.services != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		if summary, err := u.services.Status(ctx); err == nil {
-			service = summary
-		} else if !errors.Is(err, errServiceNotInstalled) {
-			service.State = serviceStateUnknown
-		}
-		cancel()
-	}
 	mode := "local"
 	if provider, ok := u.controller.(interface{ Mode() string }); ok {
 		mode = provider.Mode()
@@ -111,8 +100,6 @@ func (u *webUI) status() map[string]any {
 		cancel()
 	}
 	busy := u.busy.Load()
-	capabilities := serviceCapabilities(mode, service.State, busy)
-	capabilities["autostart"] = !busy && autostart.Supported
 	return map[string]any{
 		"version":       appVersion,
 		"phase":         snapshot.Phase,
@@ -123,22 +110,12 @@ func (u *webUI) status() map[string]any {
 		"last_error":    u.errorText(),
 		"busy":          busy,
 		"mode":          mode,
-		"service":       service,
 		"autostart":     autostart,
-		"capabilities":  capabilities,
-	}
-}
-
-func serviceCapabilities(mode, state string, busy bool) map[string]bool {
-	running := state != serviceStateNotInstalled && state != serviceStateStopped && state != serviceStateUnknown
-	return map[string]bool{
-		"toggle":    !busy && mode == "local" && !running,
-		"recover":   !busy && mode == "local" && !running,
-		"install":   !busy && state == serviceStateNotInstalled,
-		"uninstall": !busy && state != serviceStateNotInstalled && !running,
-		"start":     !busy && state == serviceStateStopped,
-		"stop":      !busy && (running || mode == "service"),
-		"restart":   !busy && running,
+		"capabilities": map[string]bool{
+			"toggle":    !busy,
+			"recover":   !busy && mode == "local",
+			"autostart": !busy && autostart.Supported,
+		},
 	}
 }
 
@@ -161,40 +138,12 @@ func (u *webUI) startAction(kind string) bool {
 		case "recover":
 			u.setLastError(u.controller.Recover(ctx))
 		default:
-			if action, ok := strings.CutPrefix(kind, "service:"); ok && u.services != nil {
-				u.setLastError(u.applyServiceAction(ctx, action))
-			} else if action, ok := strings.CutPrefix(kind, "autostart:"); ok && u.autostart != nil {
+			if action, ok := strings.CutPrefix(kind, "autostart:"); ok && u.autostart != nil {
 				u.setLastError(u.autostart.Set(ctx, action == "enable"))
 			}
 		}
 	}()
 	return true
-}
-
-func validServiceAction(action string) bool {
-	switch action {
-	case "install", "uninstall", "start", "stop", "restart":
-		return true
-	default:
-		return false
-	}
-}
-
-func (u *webUI) applyServiceAction(ctx context.Context, action string) error {
-	switch action {
-	case "install":
-		return u.services.Install(ctx)
-	case "uninstall":
-		return u.services.Uninstall(ctx)
-	case "start":
-		return u.services.Start(ctx)
-	case "stop":
-		return u.services.Stop(ctx)
-	case "restart":
-		return u.services.Restart(ctx)
-	default:
-		return errors.New("不支持的服务操作")
-	}
 }
 
 func (u *webUI) Handler() http.Handler {
@@ -272,13 +221,6 @@ func (u *webUI) Handler() http.Handler {
 				return
 			}
 			writeJSON(w, http.StatusAccepted, map[string]string{"status": "accepted"})
-		case "/api/service":
-			if r.Method != http.MethodGet {
-				w.Header().Set("Allow", http.MethodGet)
-				writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
-				return
-			}
-			writeJSON(w, http.StatusOK, u.status())
 		case "/api/autostart/enable", "/api/autostart/disable":
 			if u.autostart == nil {
 				writeJSON(w, http.StatusNotFound, map[string]string{"error": "autostart unavailable"})
@@ -307,24 +249,6 @@ func (u *webUI) Handler() http.Handler {
 			writeJSON(w, http.StatusOK, map[string]string{"status": "closing"})
 			go u.quit()
 		default:
-			if strings.HasPrefix(r.URL.Path, "/api/service/") {
-				action := strings.TrimPrefix(r.URL.Path, "/api/service/")
-				if !validServiceAction(action) {
-					writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown service action"})
-					return
-				}
-				if r.Method != http.MethodPost {
-					w.Header().Set("Allow", http.MethodPost)
-					writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
-					return
-				}
-				if u.busy.Load() || !u.startAction("service:"+action) {
-					writeJSON(w, http.StatusConflict, map[string]string{"error": "另一个操作正在进行"})
-					return
-				}
-				writeJSON(w, http.StatusAccepted, map[string]string{"status": "accepted"})
-				return
-			}
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 		}
 	})
