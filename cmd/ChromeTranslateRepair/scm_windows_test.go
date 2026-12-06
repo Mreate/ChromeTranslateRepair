@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -25,11 +26,12 @@ func TestQuoteWindowsArg(t *testing.T) {
 }
 
 func TestBuildSCInstallArgs(t *testing.T) {
-	executable := `C:\Program Files\Chrome Translate Repair\ChromeTranslateRepair.exe`
-	dataDir := `D:\Data Dir`
+	root := t.TempDir()
+	executable := filepath.Join(root, "Chrome Translate Repair", "ChromeTranslateRepair.exe")
+	dataDir := filepath.Join(root, "Data Dir")
 	dataID := "ABCD:0000:0001"
 	args := buildSCInstallArgs(executable, dataDir, dataID)
-	wantBinPath := `"C:\Program Files\Chrome Translate Repair\ChromeTranslateRepair.exe" --service --data-dir "D:\Data Dir" --data-id "ABCD:0000:0001"`
+	wantBinPath := quoteWindowsArg(executable) + " --service --data-dir " + quoteWindowsArg(dataDir) + " --data-id " + quoteWindowsArg(dataID)
 	binPathIndex := -1
 	for i := 0; i+1 < len(args); i++ {
 		if args[i] == "binPath=" {
@@ -61,18 +63,21 @@ func TestBuildSCInstallArgs(t *testing.T) {
 }
 
 func TestBuildSCConfigArgs(t *testing.T) {
-	args := buildSCConfigArgs(`C:\Program Files\App\ChromeTranslateRepair.CLI.exe`, `C:\ProgramData\ChromeTranslateRepair\state`, "ABCD:0000:0001")
+	root := t.TempDir()
+	executable := filepath.Join(root, "ChromeTranslateRepair.CLI.exe")
+	dataDir := filepath.Join(root, "data")
+	args := buildSCConfigArgs(executable, dataDir, "ABCD:0000:0001", "auto")
 	if args[0] != "config" || args[1] != windowsServiceName {
 		t.Fatalf("service identity = %q", args[:2])
 	}
-	foundDemand := false
+	foundAuto := false
 	for i := 0; i+1 < len(args); i++ {
-		if args[i] == "start=" && args[i+1] == "demand" {
-			foundDemand = true
+		if args[i] == "start=" && args[i+1] == "auto" {
+			foundAuto = true
 		}
 	}
-	if !foundDemand {
-		t.Fatalf("config args must keep the service manual-start: %q", args)
+	if !foundAuto {
+		t.Fatalf("config args must preserve the requested start type: %q", args)
 	}
 }
 

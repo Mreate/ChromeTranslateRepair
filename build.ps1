@@ -97,49 +97,33 @@ try {
     Copy-Item -Path (Join-Path $packageOutput '*') -Destination release -Recurse -Force
     Compress-Archive -Path (Join-Path $packageOutput '*') -DestinationPath release\ChromeTranslateRepair.zip -Force
 
-    # Build the MSI from the allowlisted package. The CLI is also the service
-    # host, so WiX references it explicitly; keep it out of the harvested
-    # directory to avoid a duplicate file entry.
-    $msiPayload = Join-Path $root 'build\msi-payload'
-    if (Test-Path $msiPayload) {
-        Remove-Item $msiPayload -Recurse -Force
-    }
-    New-Item -ItemType Directory -Force $msiPayload | Out-Null
-    Copy-Item -Path (Join-Path $packageOutput '*') -Destination $msiPayload -Recurse -Force
-    $serviceHost = Join-Path $msiPayload 'ChromeTranslateRepair.CLI.exe'
-    if (-not (Test-Path $serviceHost)) {
-        throw 'service host (ChromeTranslateRepair.CLI.exe) is missing from the package'
-    }
-    Remove-Item $serviceHost -Force
-
-    & dotnet tool restore
-    if ($LASTEXITCODE -ne 0) { throw 'dotnet tool restore failed' }
-    & dotnet wix extension add -g WixToolset.UI.wixext/5.0.2
-    if ($LASTEXITCODE -ne 0) { throw 'WiX UI extension restore failed' }
-    $installer = Join-Path $root 'installer\ChromeTranslateRepair.wxs'
-    if (-not (Test-Path $installer)) { throw 'installer\ChromeTranslateRepair.wxs is missing' }
-    $msiPath = Join-Path $root 'release\ChromeTranslateRepair-Setup.msi'
-    & dotnet wix build $installer `
-        -arch x64 `
-        -ext WixToolset.UI.wixext `
-        -culture zh-CN `
-        -d "AppVersion=$appVersion" `
-        -d "PayloadDir=$packageOutput" `
-        -d "MsiPayloadDir=$msiPayload" `
-        -d "BrandingDir=$root\assets\branding" `
-        -d "InstallAssetsDir=$root\installer\assets" `
-        -o $msiPath
+    # Build the Inno Setup installer from the allowlisted package. The compiler
+    # comes from the Tools.InnoSetup NuGet package so the build does not depend
+    # on GitHub or a system-wide Inno Setup installation.
+    Remove-Item release\ChromeTranslateRepair-Setup.msi -Force -ErrorAction SilentlyContinue
+    Remove-Item release\ChromeTranslateRepair-Setup.exe -Force -ErrorAction SilentlyContinue
+    $innoProject = Join-Path $root 'installer\InnoSetup.Restore.csproj'
+    if (-not (Test-Path $innoProject)) { throw 'installer\InnoSetup.Restore.csproj is missing' }
+    $innoPackages = Join-Path $root 'build\innosetup-packages'
+    & dotnet restore $innoProject --packages $innoPackages
+    if ($LASTEXITCODE -ne 0) { throw 'Inno Setup restore failed' }
+    $iscc = Join-Path $innoPackages 'tools.innosetup\6.4.3\tools\ISCC.exe'
+    if (-not (Test-Path $iscc)) { throw 'Inno Setup compiler (ISCC.exe) is missing' }
+    $innoScript = Join-Path $root 'installer\ChromeTranslateRepair.iss'
+    if (-not (Test-Path $innoScript)) { throw 'installer\ChromeTranslateRepair.iss is missing' }
+    & $iscc "/DAppVersion=$appVersion" $innoScript
     if ($LASTEXITCODE -ne 0) { throw 'installer build failed' }
-    & dotnet wix msi validate $msiPath
-    if ($LASTEXITCODE -ne 0) { throw 'installer validation failed' }
+    if (-not (Test-Path (Join-Path $root 'release\ChromeTranslateRepair-Setup.exe'))) {
+        throw 'installer output is missing'
+    }
 
-    $hashes = Get-FileHash release\ChromeTranslateRepair.exe, release\ChromeTranslateRepair.Backend.exe, release\ChromeTranslateRepair.CLI.exe, release\ChromeTranslateRepair.dll, release\ChromeTranslateRepair.zip, release\ChromeTranslateRepair-Setup.msi -Algorithm SHA256
+    $hashes = Get-FileHash release\ChromeTranslateRepair.exe, release\ChromeTranslateRepair.Backend.exe, release\ChromeTranslateRepair.CLI.exe, release\ChromeTranslateRepair.dll, release\ChromeTranslateRepair.zip, release\ChromeTranslateRepair-Setup.exe -Algorithm SHA256
     $hashes | ForEach-Object { "$($_.Hash)  $([IO.Path]::GetFileName($_.Path))" } | Set-Content release\SHA256SUMS.txt -Encoding ascii
 
     if (Test-Path release\data) {
-        Write-Warning 'release\data exists (portable runtime data); it is preserved locally but excluded from the distributable package and MSI.'
+        Write-Warning 'release\data exists (portable runtime data); it is preserved locally but excluded from the distributable package and installer.'
     }
-    Write-Host 'Built release\ChromeTranslateRepair-Setup.msi (installer), ChromeTranslateRepair.zip (portable/dev), and the runtime binaries.'
+    Write-Host 'Built release\ChromeTranslateRepair-Setup.exe (Inno Setup installer), ChromeTranslateRepair.zip (portable/dev), and the runtime binaries.'
 } finally {
     Pop-Location
 }

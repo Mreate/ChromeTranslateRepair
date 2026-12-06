@@ -2,7 +2,7 @@
 
 把 Chrome 自带的整页网页翻译切换到 Edge（微软）翻译，同时保留地址栏翻译按钮、右键翻译和整页替换等原生入口。
 
-程序以 **MSI 安装包** 分发。安装后会注册一个 Windows 服务，翻译始终由该服务执行；桌面程序只负责显示管理界面。
+程序以 **Inno Setup 安装包（setup.exe）** 分发。安装后会注册一个 Windows 服务，翻译始终由该服务执行；桌面程序只负责显示管理界面。
 
 - **桌面模式**：.NET WinForms 桌面壳内嵌 WebView2 管理页，不启动外部 Edge/Chrome 浏览器；
 - **Windows 服务**：由 SCM 管理，启动时自动开启翻译，停止时自动还原；
@@ -17,7 +17,7 @@
 │  ├─ ui/                       WebView2 管理界面（HTML / CSS / JS，含 Node 测试）
 │  └─ translate_assets/         本地 HTTPS 翻译入口使用的浏览器脚本
 ├─ desktop/                     .NET WinForms 桌面壳、托盘与偏好设置
-├─ installer/                   WiX MSI 安装包定义
+├─ installer/                   Inno Setup 安装包定义与编译器还原
 ├─ scripts/                     桌面后端握手冒烟测试
 ├─ third_party_licenses/        分发所需的第三方许可
 ├─ reference/                   本地参考资料（不参与构建，已被 .gitignore 排除）
@@ -29,7 +29,7 @@
 
 Go 采用标准的 `cmd/` + `internal/` 布局；静态资源通过 `internal/assets` 包嵌入。
 
-安装版的服务数据位于 `%ProgramData%\ChromeTranslateRepair\state`，其中保存 hosts 备份、根证书所有权记录和运行日志。`build/`、`desktop/**/bin`、`desktop/**/obj` 都可安全删除并重新生成。只有直接运行便携包时才会使用 exe 旁的 `data/`。
+安装版的所有运行数据都放在安装目录的 `data\` 下：服务数据（hosts 备份、根证书所有权记录、运行日志）在 `data\`，桌面壳的日志、设置和 WebView2 缓存在 `data\ui\`。卸载时会连同 `data\` 一起删除，不保留任何数据。`build/`、`desktop/**/bin`、`desktop/**/obj` 都可安全删除并重新生成。
 
 ## 运行要求
 
@@ -42,11 +42,11 @@ Go 采用标准的 `cmd/` + `internal/` 布局；静态资源通过 `internal/as
 ## 安装与桌面模式
 
 ```text
-release\ChromeTranslateRepair-Setup.msi
+release\ChromeTranslateRepair-Setup.exe
 ```
 
-1. 双击 MSI 并批准 UAC；
-2. 安装向导默认安装到 `%ProgramFiles%\ChromeTranslateRepair`，也可以点击“更改”选择其他目录；安装同时注册 Windows 服务 `ChromeTranslateRepair`（默认手动启动，不会立即开启翻译）；
+1. 双击安装程序并批准 UAC；
+2. 中文安装向导默认安装到 `%ProgramFiles%\ChromeTranslateRepair`，也可以点击“浏览”选择其他目录；安装同时注册 Windows 服务 `ChromeTranslateRepair`（默认手动启动，不会立即开启翻译）；
 3. 从开始菜单打开“Chrome 翻译修复”；
 4. 点击“开启翻译”；
 5. 完全退出并重新启动 Chrome；
@@ -61,7 +61,7 @@ release\ChromeTranslateRepair-Setup.msi
 
 桌面 UI 的“开启翻译”直接启动/停止 Windows 服务，“开机自动启动”则修改服务的启动类型：开启为 `AUTO_START`，关闭为 `DEMAND_START`。开启后，Windows 启动时会由 SCM 自动启动服务并开启翻译，不需要用户登录，也不弹 UAC；关闭后当前翻译状态不受影响，只是下次开机不再自动启动。
 
-UI 不再暴露安装、启动、停止、重启或卸载服务的管理按钮。服务的安装和卸载完全由 MSI 负责，普通用户只需要操作“开启翻译”和“开机自动启动”。
+UI 不再暴露安装、启动、停止、重启或卸载服务的管理按钮。服务的安装和卸载完全由安装程序负责，普通用户只需要操作“开启翻译”和“开机自动启动”。
 
 桌面壳不会调用 `msedge.exe` 或 `chrome.exe`。
 UI 支持响应式布局、深浅色主题、长错误文本换行、键盘操作和减少动画偏好。
@@ -85,9 +85,9 @@ ChromeTranslateRepair.CLI.exe status --json
 
 帮助、状态和错误提示均为 UTF-8：在控制台中直接显示中文，重定向到文件时也保持 UTF-8，外部工具的 ANSI 错误信息会自动正确转换，不会出现乱码。
 不带参数时只显示帮助，不会创建数据目录、请求 UAC 或修改系统。
-前台操作需要管理员权限。安装版日志位于 `%ProgramData%\ChromeTranslateRepair\state\portable.log`。
+前台操作需要管理员权限。安装版日志位于安装目录的 `data\portable.log`。
 
-`service` 子命令仅作为维护入口保留，安装和卸载由 MSI 自动完成，普通用户不需要手动管理服务。
+`service` 子命令仅作为维护入口保留，安装和卸载由安装程序自动完成，普通用户不需要手动管理服务。
 
 ## Windows Service
 
@@ -99,8 +99,8 @@ ChromeTranslateRepair.CLI.exe status --json
 - UI 的“开机自动启动”把服务启动类型切换为 `AUTO_START` / `DEMAND_START`；
 - 服务启动：恢复残留 → 开启翻译 → 向 SCM 报告 Running；
 - 服务停止：恢复 hosts → 停止 HTTPS → 删除精确证书 → 释放自有别名 → 报告 Stopped；
-- 服务数据目录：`%ProgramData%\ChromeTranslateRepair\state`；
-- 卸载时会停止服务、清理系统改动，并删除服务和程序文件；数据目录保留用于诊断。
+- 服务数据目录：安装目录下的 `data\`；
+- 卸载时会停止服务、清理系统改动，并删除服务、程序文件和 `data\`。
 
 服务状态请使用 `status`，它同时显示本地翻译与 Windows 服务状态。
 未指定 `--data-dir` 且服务未运行时，本地 `status` 返回“状态未知”，不会创建或修改数据目录。
@@ -128,7 +128,7 @@ https://edge.microsoft.com/translate/translatetext
 ## 数据与安全
 
 - CA 私钥和域名私钥只保存在内存中，不写磁盘；
-- 根证书所有权记录在管理员-only 的 `%ProgramData%\ChromeTranslateRepair\owned-roots.json`，清理只删除精确指纹；
+- 根证书所有权记录在管理员-only 的 `data\owned-roots.json`，清理只删除精确指纹；
 - 数据目录使用 Win32 句柄固定身份，拒绝 junction、符号链接和路径重定向；通过 CLI 指定 `--data-id` 时还会校验目录身份；
 - ACL 只作用于已验证的数据目录根，不再对用户可控路径执行递归 `icacls /T`；
 - `198.18.0.233` 只接受回环接口上且管理员-only 租约匹配的地址；外来地址既不绑定也不删除；
@@ -137,7 +137,7 @@ https://edge.microsoft.com/translate/translatetext
 - 请求日志只记录截断后的路径，不记录查询文本、页面正文、Host、Cookie 或请求头；日志运行时自动轮转；
 - 服务或本地模式启动时都会先恢复残留；停止服务或前台进程退出时清理并确认结果。
 
-安装版的服务数据固定位于 `%ProgramData%\ChromeTranslateRepair\state`；桌面壳自身的 UI 日志和一次性地址位于 `%LocalAppData%\ChromeTranslateRepair\ui`。直接运行便携包时，数据默认在 exe 旁的 `data\`（不可写时回退到 `%LocalAppData%`），也可用 `CTR_DATA_DIR` 或 `--data-dir` 指定。
+安装版的服务数据固定位于安装目录下的 `data\`；桌面壳的 UI 日志、一次性地址、设置和 WebView2 缓存位于 `data\ui\`。直接运行便携包时使用同一套 `data\` 布局；也可用 `CTR_DATA_DIR` 或 `--data-dir` 指定其他目录。
 
 ## 故障排查
 
@@ -146,7 +146,7 @@ https://edge.microsoft.com/translate/translatetext
 1. 打开 `chrome://settings/languages`；
 2. 确认“提供网页翻译 / 使用 Google 翻译”已开启；
 3. 完全退出 Chrome 后重新启动；
-4. 查看 `%ProgramData%\ChromeTranslateRepair\state\portable.log`。
+4. 查看安装目录下的 `data\portable.log`。
 
 ### 公共网站无法访问本地服务
 
@@ -158,11 +158,11 @@ https://edge.microsoft.com/translate/translatetext
 
 ### 数据目录验证失败
 
-不要通过 junction 或符号链接重定向数据目录。安装版的数据目录固定在 `%ProgramData%\ChromeTranslateRepair\state`，不要手动移动或替换它；如确需改路径，请重新安装程序。
+不要通过 junction 或符号链接重定向数据目录。安装版的数据目录固定在安装目录下的 `data\`，不要手动移动或替换它；如确需改路径，请重新安装程序。
 
 ## 构建
 
-需要 Go 1.23+、.NET SDK 8+、Node.js 20+，以及通过 `dotnet tool restore` 还原的 WiX 5（`.config/dotnet-tools.json`）。或使用本地 `.tools\go\bin\go.exe`：
+需要 Go 1.23+、.NET SDK 8+、Node.js 20+；Inno Setup 6.4.3 编译器由 NuGet 包 `Tools.InnoSetup` 自动还原（不需要单独安装 Inno Setup，也不依赖 GitHub；简体中文翻译随 `installer/Languages/ChineseSimplified.isl` 一起提供）。或使用本地 `.tools\go\bin\go.exe`：
 
 ```bat
 build.bat
@@ -171,7 +171,7 @@ build.bat
 构建会运行测试、vet、gofmt 和源码卫生检查，生成：
 
 ```text
-release\ChromeTranslateRepair-Setup.msi      MSI 安装包（正式分发包）
+release\ChromeTranslateRepair-Setup.exe      Inno Setup 安装包（正式分发包）
 release\ChromeTranslateRepair.zip            便携/调试包（不注册服务）
 release\ChromeTranslateRepair.exe            .NET 桌面壳
 release\ChromeTranslateRepair.dll            桌面壳逻辑（必须与 exe 同目录）
@@ -186,7 +186,9 @@ release\SHA256SUMS.txt
 release\LICENSE / LICENSE-GO / THIRD_PARTY_NOTICES.md / TRANSLATION_PROTOCOLS.md
 ```
 
-正式分发使用 `ChromeTranslateRepair-Setup.msi`。双击后会显示中文安装向导（欢迎、许可协议、安装目录、确认、进度、完成），默认安装到 `%ProgramFiles%\ChromeTranslateRepair`，也可以选择其他目录；安装时注册服务，卸载时停止并删除服务。开始菜单中同时提供“卸载 Chrome 翻译修复”快捷方式，也可以从“应用和功能”卸载。
+正式分发使用 `ChromeTranslateRepair-Setup.exe`。双击后会显示中文安装向导（欢迎、许可协议、安装目录、确认、进度、完成），默认安装到 `%ProgramFiles%\ChromeTranslateRepair`，也可以选择其他目录；安装时注册服务，卸载时停止并删除服务。开始菜单中同时提供“卸载 Chrome 翻译修复”快捷方式，卸载器为 `unins000.exe`，也可以从“应用和功能”卸载。
+
+如果之前安装过旧 MSI 版本，请先在“应用和功能”中卸载旧 MSI，再运行新的 Inno Setup 安装包；安装程序检测到旧 MSI 时会提示并阻止继续，避免两个卸载器互相删除文件。
 `ChromeTranslateRepair.zip` 只用于直接运行和开发调试，不包含服务安装逻辑。
 不要直接压缩整个 `release` 目录，其中可能包含本机运行状态。
 

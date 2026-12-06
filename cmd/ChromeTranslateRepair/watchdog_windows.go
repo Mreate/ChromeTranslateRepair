@@ -96,7 +96,9 @@ func stopWatchdog() {
 	// The watchdog only acts after this process exits, so terminating it here
 	// is safe. Do not Wait: if TerminateProcess somehow fails, Wait would block
 	// while the child is still waiting for this process to exit.
-	if err := proc.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+	// Access denied usually means the watchdog has already exited or is about
+	// to exit with this process; its cleanup is idempotent, so this is benign.
+	if err := proc.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) && !errors.Is(err, syscall.Errno(errorAccessDenied)) {
 		log.Printf("结束退出清理监控进程失败：%v", err)
 	}
 	_ = proc.Release()

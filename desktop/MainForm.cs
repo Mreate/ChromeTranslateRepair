@@ -212,10 +212,7 @@ internal sealed class MainForm : Form
     {
         _status.Text = "正在加载管理界面…";
         _status.Visible = true;
-        var userDataDirectory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "ChromeTranslateRepair",
-            "webview2");
+        var userDataDirectory = Path.Combine(GetDataDirectory(), "webview2");
         Directory.CreateDirectory(userDataDirectory);
 
         var environment = await CoreWebView2Environment.CreateAsync(
@@ -237,34 +234,10 @@ internal sealed class MainForm : Form
             return configuredPath;
         }
 
-        // An installed copy lives under Program Files, where per-user UI state
-        // must not be written. A portable/debug copy keeps its data beside the
-        // executable when that directory is writable.
-        var baseDir = AppContext.BaseDirectory;
-        if (!IsUnderDirectory(baseDir, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)) &&
-            !IsUnderDirectory(baseDir, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)))
-        {
-            var portable = Path.Combine(baseDir, "data");
-            try
-            {
-                Directory.CreateDirectory(portable);
-                var probe = Path.Combine(portable, $".ctr-shell-write-{Guid.NewGuid():N}");
-                File.WriteAllText(probe, string.Empty);
-                File.Delete(probe);
-                return portable;
-            }
-            catch (Exception)
-            {
-                // Fall through to the per-user location below.
-            }
-        }
-
-        // The UI backend is a per-user process; keep its URL, logs and error
-        // reports out of the machine-wide install directory.
-        var uiData = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "ChromeTranslateRepair",
-            "ui");
+        // Keep all runtime state with the installed application. The shell runs
+        // elevated, so the fixed Program Files directory is writable; portable
+        // builds use the same layout beside their executable.
+        var uiData = Path.Combine(AppContext.BaseDirectory, "data", "ui");
         Directory.CreateDirectory(uiData);
         return uiData;
     }
@@ -280,21 +253,6 @@ internal sealed class MainForm : Form
         {
             return SystemIcons.Application;
         }
-    }
-
-    private static bool IsUnderDirectory(string path, string root)
-    {
-        if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(root))
-        {
-            return false;
-        }
-
-        var fullPath = Path.GetFullPath(path);
-        var fullRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-            + Path.DirectorySeparatorChar;
-        return fullPath.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase) ||
-               string.Equals(fullPath.TrimEnd(Path.DirectorySeparatorChar), fullRoot.TrimEnd(Path.DirectorySeparatorChar),
-                   StringComparison.OrdinalIgnoreCase);
     }
 
     internal static bool TryParseUiUrl(string? value, out Uri uri, out string token)

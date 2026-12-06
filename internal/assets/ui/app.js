@@ -107,6 +107,7 @@
     const busy = Boolean(status.busy) || ['enabling', 'disabling', 'recovering'].includes(status.phase);
     $('progress').hidden = !busy;
     $('toggle').disabled = busy || requestBusy || !capabilities.toggle;
+    $('recover').hidden = serviceMode;
     $('recover').disabled = busy || requestBusy || !capabilities.recover;
     $('quit').disabled = busy || requestBusy;
     $('toggle').textContent = enabled ? '关闭翻译' : '开启翻译';

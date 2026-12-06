@@ -181,10 +181,6 @@ func systemWindowsDirectory() string {
 	return `C:\Windows`
 }
 
-func programDataDirectory() string {
-	return filepath.Join(filepath.Dir(systemWindowsDirectory()), "ProgramData")
-}
-
 func messageBox(text, caption string, flags uint) int {
 	result, _, _ := procMessageBoxW.Call(0, uintptr(unsafe.Pointer(utf16(text))), uintptr(unsafe.Pointer(utf16(caption))), uintptr(flags))
 	return int(result)

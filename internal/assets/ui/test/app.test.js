@@ -114,6 +114,7 @@ test("clicking the brand keeps the management token and refreshes without naviga
   const { context, brand, location, requests } = createContext();
   vm.runInContext(appSource, context, { filename: "ui/app.js" });
   await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(context.document.getElementById("recover").hidden, false, "local mode keeps the residual cleanup button");
   const before = requests.length;
 
   const event = brand.click();
@@ -214,6 +215,7 @@ test("service mode keeps the translation toggle and controls the service through
   assert.equal(context.document.getElementById("toggle").disabled, false);
   assert.equal(context.document.getElementById("toggle").textContent, "关闭翻译");
   assert.equal(context.document.getElementById("recover").disabled, true);
+  assert.equal(context.document.getElementById("recover").hidden, true);
   context.document.getElementById("toggle").click();
   await new Promise((resolve) => setImmediate(resolve));
   assert.ok(requests.some((request) => request.url === "/api/disable" && request.options.method === "POST"));

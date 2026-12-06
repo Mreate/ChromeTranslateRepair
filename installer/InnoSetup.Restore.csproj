@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The package carries the official x64 Inno Setup compiler and its
+         translations, so the installer build works without GitHub access. -->
+    <PackageReference Include="Tools.InnoSetup" Version="6.4.3" GeneratePathProperty="true" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

@@ -29,7 +29,7 @@ var (
 )
 
 func defaultRootLedgerPath() string {
-	return filepath.Join(programDataDirectory(), appName, "owned-roots.json")
+	return filepath.Join(defaultDataDir(), "owned-roots.json")
 }
 
 func loadRootOwnership() ([]rootOwnership, error) {

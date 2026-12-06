@@ -41,13 +41,18 @@ func secureDataDir(dir string) error {
 	args := []string{
 		dir,
 		"/inheritance:r",
-		"/grant:r", current.Username + ":(OI)(CI)F",
 		"/grant:r", "*S-1-5-32-544:(OI)(CI)F", // BUILTIN\Administrators
 		"/grant:r", "*S-1-5-18:(OI)(CI)F", // NT AUTHORITY\SYSTEM
 	}
+	// LocalSystem services report the machine account (for example
+	// WORKGROUP\PC$) from user.Current(); icacls cannot map that name to a SID.
+	// The Administrators/SYSTEM grants above already cover the service.
+	if !isServiceAccount(current.Username) {
+		args = append(args, "/grant:r", current.Username+":(OI)(CI)F")
+	}
 	// Grant the launching user last: if that account has since been renamed or
 	// removed, the grants above are already in place.
-	if originalUser != "" && !strings.EqualFold(originalUser, current.Username) {
+	if originalUser != "" && !strings.EqualFold(originalUser, current.Username) && !isServiceAccount(originalUser) {
 		args = append(args, "/grant:r", originalUser+":(OI)(CI)F")
 	}
 	// icacls is a console program. Running it from this GUI process without
@@ -73,4 +78,21 @@ func secureDataDir(dir string) error {
 		return fmt.Errorf("设置数据目录 ACL 失败：%w\n%s", err, windowsOutputDetail(output))
 	}
 	return nil
+}
+
+// isServiceAccount reports whether username is a built-in service or machine
+// account. icacls cannot resolve the machine account name returned by
+// user.Current() inside LocalSystem services; the SID-based grants already
+// cover these accounts.
+func isServiceAccount(username string) bool {
+	name := strings.ToUpper(strings.TrimSpace(username))
+	if name == "" {
+		return true
+	}
+	switch name {
+	case `NT AUTHORITY\SYSTEM`, `SYSTEM`,
+		`NT AUTHORITY\LOCAL SERVICE`, `NT AUTHORITY\NETWORK SERVICE`:
+		return true
+	}
+	return strings.HasSuffix(name, "$")
 }

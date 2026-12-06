@@ -114,8 +114,19 @@ func runSC(ctx context.Context, args ...string) (string, error) {
 	return decoded, fmt.Errorf("sc.exe %s failed: %w", args[0], err)
 }
 
+func defaultDataDir() string {
+	exe, err := os.Executable()
+	if err != nil || exe == "" {
+		exe = os.Args[0]
+	}
+	if absolute, err := filepath.Abs(exe); err == nil {
+		exe = absolute
+	}
+	return filepath.Join(filepath.Dir(exe), "data")
+}
+
 func defaultServiceDataDir() string {
-	return filepath.Join(programDataDirectory(), appName, "state")
+	return defaultDataDir()
 }
 
 func setWindowsServiceStartType(ctx context.Context, startType string) error {
@@ -188,25 +199,34 @@ func installWindowsService(ctx context.Context, executable, dataDir, dataID stri
 			return err
 		}
 	}
-	_, err = runSC(ctx, buildSCConfigArgs(executable, dataDir, dataID)...)
+	// Keep an existing autostart preference across an upgrade. A fresh
+	// service is created manual-start; the UI checkbox controls it later.
+	startType := "demand"
+	if existing, err := queryWindowsServiceStartType(ctx); err == nil {
+		switch existing {
+		case "auto", "demand", "disabled":
+			startType = existing
+		}
+	}
+	_, err = runSC(ctx, buildSCConfigArgs(executable, dataDir, dataID, startType)...)
 	return err
 }
 
 func buildSCInstallArgs(executable, dataDir, dataID string) []string {
 	return append([]string{"create", windowsServiceName},
-		buildSCCommonArgs(executable, dataDir, dataID)...)
+		buildSCCommonArgs(executable, dataDir, dataID, "demand")...)
 }
 
-func buildSCConfigArgs(executable, dataDir, dataID string) []string {
+func buildSCConfigArgs(executable, dataDir, dataID, startType string) []string {
 	return append([]string{"config", windowsServiceName},
-		buildSCCommonArgs(executable, dataDir, dataID)...)
+		buildSCCommonArgs(executable, dataDir, dataID, startType)...)
 }
 
-func buildSCCommonArgs(executable, dataDir, dataID string) []string {
+func buildSCCommonArgs(executable, dataDir, dataID, startType string) []string {
 	binPath := quoteWindowsArg(executable) + " --service --data-dir " + quoteWindowsArg(dataDir) + " --data-id " + quoteWindowsArg(dataID)
 	return []string{
 		"type=", "own",
-		"start=", "demand",
+		"start=", startType,
 		"error=", "normal",
 		"binPath=", binPath,
 		"DisplayName=", windowsServiceDisplayName,

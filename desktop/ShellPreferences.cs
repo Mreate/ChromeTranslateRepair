@@ -9,8 +9,9 @@ internal sealed class ShellPreferences
     public void SetMinimizeToTray(bool value) => MinimizeToTray = value;
 
     public static string DefaultPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "ChromeTranslateRepair",
+        AppContext.BaseDirectory,
+        "data",
+        "ui",
         "shell-settings.json");
 
     public static ShellPreferences Load(string path)
