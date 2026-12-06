@@ -18,7 +18,7 @@
     idle: ['正在初始化', 'neutral', '正在连接翻译服务…'],
     recovering: ['正在清理', 'warning', '正在检查并恢复上次退出留下的系统状态。'],
     enabling: ['正在开启', 'warning', '正在生成临时证书、选择监听地址并写入 hosts。'],
-    enabled: ['翻译已开启', 'good', 'Chrome 的翻译请求现在由 Windows 服务转发到 Edge。'],
+    enabled: ['翻译已开启', 'good', 'Chrome 的翻译请求现在由本地翻译服务转发到 Edge。'],
     disabling: ['正在关闭', 'warning', '正在恢复 hosts 并移除临时证书和回环地址。'],
     disabled: ['翻译已关闭', 'neutral', '系统状态已恢复，可以安全退出。'],
     faulted: ['需要处理', 'critical', '操作未完成，请查看下方详情后重试。'],
@@ -94,14 +94,16 @@
     $('status-badge').className = `badge ${phase[1]}`;
     $('status-description').textContent = phase[2];
     const serviceMode = status.mode === 'service';
+    const portableMode = Boolean(status.portable);
     const enabled = status.phase === 'enabled' || status.phase === 'external';
     $('address').textContent = status.address ? `https://${status.address}` :
       serviceMode ? '由服务管理' : '未监听';
     $('address-note').textContent = status.ip === '198.18.0.233' ? '公网空间回环别名，通常无需本地网络授权' :
       status.ip ? '回环监听；公共网站可能需要本地网络访问授权' :
       serviceMode ? '服务运行时自动选择可用地址' : '开启后自动选择可用地址';
-    $('mode-label').textContent = serviceMode ? 'Windows 服务模式' : '桌面本地模式';
-    $('mode-note').textContent = serviceMode ? '翻译由 Windows 服务管理；关闭界面不会停止服务' : '由当前桌面程序管理翻译';
+    $('mode-label').textContent = serviceMode ? 'Windows 服务模式' : portableMode ? '便携模式' : '桌面本地模式';
+    $('mode-note').textContent = serviceMode ? '翻译由 Windows 服务管理；关闭界面不会停止服务' :
+      portableMode ? '便携版：翻译由当前程序管理，退出时自动清理系统状态' : '由当前桌面程序管理翻译';
     const capabilities = status.capabilities || {};
     const autostartStatus = status.autostart || { enabled: false, supported: false };
     const busy = Boolean(status.busy) || ['enabling', 'disabling', 'recovering'].includes(status.phase);
@@ -111,6 +113,13 @@
     $('recover').disabled = busy || requestBusy || !capabilities.recover;
     $('quit').disabled = busy || requestBusy;
     $('toggle').textContent = enabled ? '关闭翻译' : '开启翻译';
+    $('preferences-card').hidden = portableMode;
+    $('minimize-tray-setting').hidden = portableMode;
+    $('autostart-setting').hidden = portableMode || !serviceMode;
+    $('minimize-tray').disabled = portableMode;
+    if (portableMode) $('minimize-tray').checked = true;
+    $('minimize-tray-title').textContent = '关闭窗口时最小化到通知区域';
+    $('minimize-tray-note').textContent = '程序继续运行；双击托盘图标恢复，右键托盘图标可退出。';
     if (!requestBusy) $('autostart').checked = Boolean(autostartStatus.enabled);
     $('autostart').disabled = busy || requestBusy || !capabilities.autostart;
     const problem = status.last_error || status.failure || status.cleanup_error || autostartStatus.error || '';
@@ -154,7 +163,16 @@
   });
   $('recover').addEventListener('click', () => action('/api/recover'));
   $('quit').addEventListener('click', async () => {
-    if (!confirm('确定退出吗？退出管理界面不会停止 Windows 服务；如需关闭翻译，请先点击“关闭翻译”。')) return;
+    const serviceMode = current && current.mode === 'service';
+    const translationEnabled = current && (current.phase === 'enabled' || current.phase === 'external');
+    const message = current && current.portable
+      ? '确定退出吗？便携版将关闭本地翻译服务，并自动恢复 hosts、临时证书和回环地址。'
+      : serviceMode
+        ? translationEnabled
+          ? '确定退出吗？退出管理界面不会停止 Windows 服务；如需关闭翻译，请先点击“关闭翻译”。'
+          : '确定退出吗？'
+        : '确定退出吗？退出后将关闭本地翻译服务，并恢复 hosts、临时证书和回环地址。';
+    if (!confirm(message)) return;
     if (postHost({ type: 'exit' })) return;
     try {
       await api('/api/quit', { method: 'POST' });

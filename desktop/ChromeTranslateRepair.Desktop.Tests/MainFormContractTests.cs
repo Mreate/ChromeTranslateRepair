@@ -37,6 +37,43 @@ public sealed class MainFormContractTests
         }
     }
 
+    [Fact]
+    public void MatchesInstallDirectoryUsesTheRegisteredDirectoryAndTrailingSeparators()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"ctr-install-test-{Guid.NewGuid():N}");
+        var installed = Path.Combine(root, "ChromeTranslateRepair");
+        try
+        {
+            Assert.True(MainForm.MatchesInstallDirectory(installed, installed + Path.DirectorySeparatorChar));
+            Assert.True(MainForm.MatchesInstallDirectory(installed.ToUpperInvariant(), installed));
+            Assert.False(MainForm.MatchesInstallDirectory(installed, Path.Combine(root, "Other")));
+            Assert.False(MainForm.MatchesInstallDirectory(null, installed));
+            Assert.False(MainForm.MatchesInstallDirectory("", installed));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void QuitConfirmationTextOmitsTheServiceReminderWhenTranslationIsOff()
+    {
+        Assert.Equal("确定退出吗？", MainForm.QuitConfirmationText(false, false));
+    }
+
+    [Fact]
+    public void QuitConfirmationTextKeepsTheServiceWarningWhenTranslationIsOn()
+    {
+        Assert.Contains("如需关闭翻译", MainForm.QuitConfirmationText(false, true));
+    }
+
+    [Fact]
+    public void QuitConfirmationTextExplainsPortableCleanup()
+    {
+        Assert.Contains("便携版退出后会关闭本地翻译服务", MainForm.QuitConfirmationText(true, null));
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]

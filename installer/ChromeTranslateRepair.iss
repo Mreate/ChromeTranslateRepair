@@ -1,7 +1,7 @@
 ﻿#define AppName "Chrome 翻译修复"
 #define AppPublisher "Mreate"
 #ifndef AppVersion
-  #define AppVersion "0.6.0"
+  #define AppVersion "1.0.0"
 #endif
 
 [Setup]
@@ -25,7 +25,7 @@ LicenseFile=..\LICENSE
 OutputDir=..\release
 OutputBaseFilename=ChromeTranslateRepair-Setup
 SetupIconFile=..\assets\branding\app.ico
-UninstallDisplayIcon={app}\ChromeTranslateRepair.exe
+UninstallDisplayIcon={app}\ChromeTranslateRepair.Desktop.exe
 UninstallDisplayName={#AppName}
 Compression=lzma2/ultra64
 SolidCompression=yes
@@ -49,20 +49,35 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 [Dirs]
 Name: "{app}\data"
 
+[Registry]
+Root: HKLM; Subkey: "SOFTWARE\ChromeTranslateRepair"; ValueType: string; ValueName: "InstallDir"; ValueData: "{app}"; Flags: uninsdeletekey
+
+[InstallDelete]
+Type: files; Name: "{app}\ChromeTranslateRepair.dll"
+Type: files; Name: "{app}\ChromeTranslateRepair.deps.json"
+Type: files; Name: "{app}\ChromeTranslateRepair.runtimeconfig.json"
+Type: files; Name: "{app}\Microsoft.Web.WebView2.Wpf.dll"
+Type: files; Name: "{app}\TRANSLATION_PROTOCOLS.md"
+Type: files; Name: "{app}\ChromeTranslateRepair.zip"
+Type: files; Name: "{app}\ChromeTranslateRepair-Portable.zip"
+Type: files; Name: "{app}\ChromeTranslateRepair-Setup.wixpdb"
+Type: files; Name: "{app}\ChromeTranslateRepair-Setup.msi"
+
 [Files]
-Source: "..\build\package\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\build\package-install\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\{#AppName}"; Filename: "{app}\ChromeTranslateRepair.exe"; IconFilename: "{app}\ChromeTranslateRepair.exe"
-Name: "{autoprograms}\卸载 {#AppName}"; Filename: "{uninstallexe}"; IconFilename: "{app}\ChromeTranslateRepair.exe"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\ChromeTranslateRepair.exe"; IconFilename: "{app}\ChromeTranslateRepair.exe"; Tasks: desktopicon
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\ChromeTranslateRepair.exe"; IconFilename: "{app}\ChromeTranslateRepair.Desktop.exe"
+Name: "{autoprograms}\卸载 {#AppName}"; Filename: "{uninstallexe}"; IconFilename: "{app}\ChromeTranslateRepair.Desktop.exe"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\ChromeTranslateRepair.exe"; IconFilename: "{app}\ChromeTranslateRepair.Desktop.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\ChromeTranslateRepair.CLI.exe"; Parameters: "service install"; Flags: runhidden waituntilterminated; StatusMsg: "正在注册翻译服务..."
 Filename: "{app}\ChromeTranslateRepair.exe"; Description: "启动 {#AppName}"; Flags: nowait postinstall skipifsilent runascurrentuser
 
 [UninstallRun]
-Filename: "{sys}\taskkill.exe"; Parameters: "/F /T /IM ChromeTranslateRepair.exe"; Flags: runhidden waituntilterminated; RunOnceId: "CloseDesktopUI"
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /T /IM ChromeTranslateRepair.Desktop.exe"; Flags: runhidden waituntilterminated; RunOnceId: "CloseDesktopUI"
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /T /IM ChromeTranslateRepair.exe"; Flags: runhidden waituntilterminated; RunOnceId: "CloseOldDesktopShell"
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM ChromeTranslateRepair.Backend.exe"; Flags: runhidden waituntilterminated; RunOnceId: "CloseDesktopBackend"
 Filename: "{app}\ChromeTranslateRepair.CLI.exe"; Parameters: "service stop"; Flags: runhidden waituntilterminated; RunOnceId: "StopTranslationService"
 Filename: "{app}\ChromeTranslateRepair.CLI.exe"; Parameters: "stop --service-data"; Flags: runhidden waituntilterminated; RunOnceId: "CleanTranslationResidual"
@@ -122,7 +137,10 @@ var
 begin
   Result := '';
 
-  // Close the desktop shell and its UI backend before replacing files.
+  // Close the desktop shell and its UI backend before replacing files. The
+  // ChromeTranslateRepair.exe kill also covers the old .NET shell layout used
+  // before the native launcher was introduced.
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM ChromeTranslateRepair.Desktop.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM ChromeTranslateRepair.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM ChromeTranslateRepair.Backend.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 

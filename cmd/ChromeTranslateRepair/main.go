@@ -12,7 +12,7 @@ import (
 
 const (
 	appName    = "ChromeTranslateRepair"
-	appVersion = "0.6.0"
+	appVersion = "1.0.0"
 	maxLogSize = 5 << 20
 )
 
@@ -249,8 +249,9 @@ func main() {
 		return
 	}
 
+	portable := hasArg("--portable")
 	serviceOnly := false
-	if hasArg("--desktop-backend") && !smoke {
+	if !portable && hasArg("--desktop-backend") && !smoke {
 		if summary, err := queryWindowsServiceStatus(context.Background()); err == nil {
 			// Once the MSI has installed the service, the desktop UI always
 			// manages translation through it, even while the service is stopped.
@@ -275,7 +276,7 @@ func main() {
 	if hasArg("--desktop-backend") {
 		parentPID, _ := strconv.Atoi(argValue("--parent-pid"))
 		parentCreated, _ := strconv.ParseInt(argValue("--parent-created"), 10, 64)
-		runDesktopBackend(dataDir, smoke, serviceOnly, parentPID, parentCreated)
+		runDesktopBackend(dataDir, smoke, serviceOnly, portable, parentPID, parentCreated)
 		return
 	}
 	showError("Chrome 翻译修复", "请运行 ChromeTranslateRepair.exe 打开管理界面。\n\n命令行操作请使用 ChromeTranslateRepair.CLI.exe --help。")

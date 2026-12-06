@@ -9,9 +9,7 @@ internal sealed class ShellPreferences
     public void SetMinimizeToTray(bool value) => MinimizeToTray = value;
 
     public static string DefaultPath => Path.Combine(
-        AppContext.BaseDirectory,
-        "data",
-        "ui",
+        MainForm.GetDataDirectory(),
         "shell-settings.json");
 
     public static ShellPreferences Load(string path)

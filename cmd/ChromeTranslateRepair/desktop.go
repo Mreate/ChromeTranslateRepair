@@ -36,6 +36,7 @@ type desktopRuntime struct {
 	modeMu        sync.RWMutex
 	controller    controllerAPI
 	serviceOnly   bool
+	portable      bool
 }
 
 type smokeController struct{}
@@ -79,6 +80,15 @@ func (d *desktopRuntime) Mode() string {
 		return "service"
 	}
 	return "local"
+}
+
+// Portable reports the launcher-selected portable mode. It remains "local"
+// for controller behavior; the UI uses this flag to hide service autostart and
+// show that tray-only behavior is fixed.
+func (d *desktopRuntime) Portable() bool {
+	d.modeMu.RLock()
+	defer d.modeMu.RUnlock()
+	return d.portable
 }
 
 func readLogTail(path string) string {
@@ -222,7 +232,7 @@ func desktopWindowProc(hwnd uintptr, message uint32, wparam, lparam uintptr) uin
 	return result
 }
 
-func runDesktopBackend(dataDir string, smoke bool, serviceOnly bool, parentPID int, parentCreated int64) {
+func runDesktopBackend(dataDir string, smoke bool, serviceOnly bool, portable bool, parentPID int, parentCreated int64) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	instance, _, _ := procGetModuleHandleW.Call(0)
@@ -243,13 +253,15 @@ func runDesktopBackend(dataDir string, smoke bool, serviceOnly bool, parentPID i
 		return
 	}
 	var service serviceOps
-	var autostart autostartControl = smokeAutostart{}
-	if !smoke {
+	var autostart autostartControl
+	if smoke {
+		autostart = smokeAutostart{}
+	} else if !portable {
 		service = windowsServiceOps{}
 		autostart = newWindowsAutostart()
 	}
 
-	d := &desktopRuntime{hwnd: hwnd, dataDir: dataDir, smoke: smoke, parentPID: parentPID, parentCreated: parentCreated, controller: defaultController}
+	d := &desktopRuntime{hwnd: hwnd, dataDir: dataDir, smoke: smoke, parentPID: parentPID, parentCreated: parentCreated, controller: defaultController, portable: portable}
 	if smoke {
 		d.controller = smokeController{}
 	} else if serviceOnly {

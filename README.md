@@ -2,21 +2,28 @@
 
 把 Chrome 自带的整页网页翻译切换到 Edge（微软）翻译，同时保留地址栏翻译按钮、右键翻译和整页替换等原生入口。
 
-程序以 **Inno Setup 安装包（setup.exe）** 分发。安装后会注册一个 Windows 服务，翻译始终由该服务执行；桌面程序只负责显示管理界面。
+程序提供两种正式分发形式：
 
-- **桌面模式**：.NET WinForms 桌面壳内嵌 WebView2 管理页，不启动外部 Edge/Chrome 浏览器；
-- **Windows 服务**：由 SCM 管理，启动时自动开启翻译，停止时自动还原；
-- **命令行模式**：保留 `start` / `stop` / `status` 用于诊断和自动化。
+- **安装版**：`ChromeTranslateRepair-Setup.exe`，安装 Windows 服务，翻译由服务执行；
+- **便携版**：`ChromeTranslateRepair-Portable.zip`，不安装服务，数据放在程序同级的 `data\`，退出时自动清理。
+
+两种形式共用同一个 .NET WinForms + WebView2 管理界面和 Go 翻译后端：
+
+- **桌面壳**：内嵌 WebView2 管理页，不启动外部 Edge/Chrome 浏览器；
+- **Windows 服务**：仅安装版使用，由 SCM 管理，启动时自动开启翻译，停止时自动还原；
+- **命令行模式**：安装版保留 `start` / `stop` / `status` 用于诊断和自动化。
 
 ## 项目结构
 
 ```text
 .
-├─ cmd/ChromeTranslateRepair/   Go 入口与全部源码（Backend 与 CLI 共用同一 main 包）
+├─ cmd/ChromeTranslateRepair/   Go 翻译后端、服务宿主与 CLI（同一 main 包）
+├─ cmd/ChromeTranslateRepairLauncher/  Go 启动器（完整性检查 + UAC + 启动桌面壳）
 ├─ internal/assets/             编译进二进制的静态资源
 │  ├─ ui/                       WebView2 管理界面（HTML / CSS / JS，含 Node 测试）
 │  └─ translate_assets/         本地 HTTPS 翻译入口使用的浏览器脚本
 ├─ desktop/                     .NET WinForms 桌面壳、托盘与偏好设置
+├─ docs/                       发行版使用说明
 ├─ installer/                   Inno Setup 安装包定义与编译器还原
 ├─ scripts/                     桌面后端握手冒烟测试
 ├─ third_party_licenses/        分发所需的第三方许可
@@ -39,7 +46,7 @@ Go 采用标准的 `cmd/` + `internal/` 布局；静态资源通过 `internal/as
 - 修改 hosts 和信任临时根证书需要管理员权限
 - 能访问 Microsoft Edge 的非公开 `translatetext` 端点
 
-## 安装与桌面模式
+## 安装版与桌面模式
 
 ```text
 release\ChromeTranslateRepair-Setup.exe
@@ -52,12 +59,30 @@ release\ChromeTranslateRepair-Setup.exe
 5. 完全退出并重新启动 Chrome；
 6. 正常使用 Chrome 自带翻译。
 
-桌面壳启动同目录的 Go 后端，仅用于提供管理页面和调用 SCM；翻译本身由 Windows 服务执行。再次双击 exe 会激活已有窗口。桌面 UI 提供“关闭窗口时最小化到通知区域”选项：
+安装目录中的 `ChromeTranslateRepair.exe` 是启动器：它先检查桌面壳、后端和 WebView2 文件是否齐全，再通过 UAC 启动 `ChromeTranslateRepair.Desktop.exe`。因此缺少 DLL 时会显示明确的“程序文件不完整，缺少以下文件”提示，而不是 .NET 或系统的原始错误。
+
+桌面壳启动同目录的 Go 后端，仅用于提供管理页面和调用 SCM；翻译本身由 Windows 服务执行。再次双击启动器会激活已有窗口。桌面 UI 提供“关闭窗口时最小化到通知区域”选项：
 
 - 关闭选项开启时，点击窗口右上角关闭按钮只会隐藏到托盘，翻译继续运行；
 - 双击托盘图标或再次运行 exe 可恢复窗口；
 - “退出程序”和托盘菜单中的“退出”始终执行真实退出；
-- 安装版真实退出只关闭管理界面，Windows 服务继续运行；直接运行便携包时，退出会恢复 hosts、临时证书和回环地址。
+- 安装版真实退出只关闭管理界面，Windows 服务继续运行。
+
+## 便携版
+
+```text
+release\ChromeTranslateRepair-Portable.zip
+```
+
+便携版不注册服务、不提供开机自启，界面也不显示“最小化到通知区域”和“开机自动启动”选项：
+
+1. 把整个 ZIP **完整解压**到普通文件夹，不要直接在压缩包预览中运行；
+2. 双击 `ChromeTranslateRepair.exe`，批准 UAC；
+3. 点击“开启翻译”，然后完全退出并重新启动 Chrome。
+
+便携版的所有数据都写在程序同级的 `data\` 中；真实退出（界面按钮或托盘菜单）会关闭本地翻译服务，并恢复 hosts、临时证书和回环地址。关闭窗口只会隐藏到托盘，必须从托盘菜单或界面中退出。若进程被强制结束，配套清理进程会继续做一次残留恢复。
+
+便携包不包含 `ChromeTranslateRepair.CLI.exe`，避免误用服务安装命令；`ChromeTranslateRepair.Backend.exe` 仍然是必需的本地翻译后端和管理页面服务。
 
 桌面 UI 的“开启翻译”直接启动/停止 Windows 服务，“开机自动启动”则修改服务的启动类型：开启为 `AUTO_START`，关闭为 `DEMAND_START`。开启后，Windows 启动时会由 SCM 自动启动服务并开启翻译，不需要用户登录，也不弹 UAC；关闭后当前翻译状态不受影响，只是下次开机不再自动启动。
 
@@ -137,7 +162,7 @@ https://edge.microsoft.com/translate/translatetext
 - 请求日志只记录截断后的路径，不记录查询文本、页面正文、Host、Cookie 或请求头；日志运行时自动轮转；
 - 服务或本地模式启动时都会先恢复残留；停止服务或前台进程退出时清理并确认结果。
 
-安装版的服务数据固定位于安装目录下的 `data\`；桌面壳的 UI 日志、一次性地址、设置和 WebView2 缓存位于 `data\ui\`。直接运行便携包时使用同一套 `data\` 布局；也可用 `CTR_DATA_DIR` 或 `--data-dir` 指定其他目录。
+安装版的服务数据位于安装目录下的 `data\`；桌面壳的 UI 日志、一次性地址、设置和 WebView2 缓存位于 `data\ui\`。便携版全部放在程序同级的 `data\`，不写注册表、不使用 ProgramData，也不需要服务。也可用 `CTR_DATA_DIR` 或 `--data-dir` 指定其他目录。
 
 ## 故障排查
 
@@ -168,35 +193,36 @@ https://edge.microsoft.com/translate/translatetext
 build.bat
 ```
 
-构建会运行测试、vet、gofmt 和源码卫生检查，生成：
+构建会运行 Go/JS/.NET 测试、`go vet` 和 `gofmt`，最终只在 `release\` 保留两个分发文件和校验和：
 
 ```text
-release\ChromeTranslateRepair-Setup.exe      Inno Setup 安装包（正式分发包）
-release\ChromeTranslateRepair.zip            便携/调试包（不注册服务）
-release\ChromeTranslateRepair.exe            .NET 桌面壳
-release\ChromeTranslateRepair.dll            桌面壳逻辑（必须与 exe 同目录）
-release\ChromeTranslateRepair.deps.json      .NET 依赖清单
-release\ChromeTranslateRepair.runtimeconfig.json
-release\Microsoft.Web.WebView2.*.dll         WebView2 SDK
-release\WebView2Loader.dll                   WebView2 加载器
-release\runtimes\win-x64\native\             WebView2 原生依赖
-release\ChromeTranslateRepair.Backend.exe    翻译后端
-release\ChromeTranslateRepair.CLI.exe        命令行工具与服务宿主
-release\SHA256SUMS.txt
-release\LICENSE / LICENSE-GO / THIRD_PARTY_NOTICES.md / TRANSLATION_PROTOCOLS.md
+release\ChromeTranslateRepair-Setup.exe       Inno Setup 安装包（安装版）
+release\ChromeTranslateRepair-Portable.zip    便携版（不注册服务，不含 CLI）
+release\SHA256SUMS.txt                       上述两个文件的 SHA-256
 ```
+
+构建中间目录：
+
+```text
+build\bin\                 Go 后端、CLI 和启动器
+build\desktop\             dotnet publish 输出
+build\package-install\     安装包源目录（launcher + 桌面壳 + 后端 + CLI + 文档）
+build\package-portable\    便携包源目录（launcher + 桌面壳 + 后端 + 文档，无 CLI）
+```
+
+安装包和便携包都使用同一套启动器。发行版 README 来自 `docs\README-Distribution.md`，构建时按原字节复制，避免 Windows PowerShell 按 ANSI 读取 UTF-8 造成中文乱码。
 
 正式分发使用 `ChromeTranslateRepair-Setup.exe`。双击后会显示中文安装向导（欢迎、许可协议、安装目录、确认、进度、完成），默认安装到 `%ProgramFiles%\ChromeTranslateRepair`，也可以选择其他目录；安装时注册服务，卸载时停止并删除服务。开始菜单中同时提供“卸载 Chrome 翻译修复”快捷方式，卸载器为 `unins000.exe`，也可以从“应用和功能”卸载。
 
 如果之前安装过旧 MSI 版本，请先在“应用和功能”中卸载旧 MSI，再运行新的 Inno Setup 安装包；安装程序检测到旧 MSI 时会提示并阻止继续，避免两个卸载器互相删除文件。
-`ChromeTranslateRepair.zip` 只用于直接运行和开发调试，不包含服务安装逻辑。
-不要直接压缩整个 `release` 目录，其中可能包含本机运行状态。
+
+`release\` 不应直接压缩分发；安装包和便携 ZIP 已经是仅有的两个发布物。构建会重建 `release\`；如果你直接在 `release` 里运行过便携版，产生的 `data\` 只是本机运行状态，不属于发布内容。
 
 浏览器脚本测试：
 
 ```bat
 node --test internal\assets\translate_assets\test\*.test.js internal\assets\ui\test\*.test.js
-node scripts\smoke-desktop-backend.mjs release\ChromeTranslateRepair.Backend.exe
+node scripts\smoke-desktop-backend.mjs build\bin\ChromeTranslateRepair.Backend.exe
 ```
 
 后端握手冒烟测试使用 `CTR_UI_SMOKE=1`，不会修改 hosts、证书或回环地址。

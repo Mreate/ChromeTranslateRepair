@@ -8,6 +8,7 @@ const vm = require("node:vm");
 
 const appSource = fs.readFileSync(path.resolve(__dirname, "../app.js"), "utf8");
 const htmlSource = fs.readFileSync(path.resolve(__dirname, "../index.html"), "utf8");
+const stylesSource = fs.readFileSync(path.resolve(__dirname, "../styles.css"), "utf8");
 
 class FakeElement {
   constructor(id = "") {
@@ -37,6 +38,7 @@ function createContext(hash = "#t=one_time_token", confirmResult = true, statusO
   const ids = [
     "theme", "minimize-tray", "autostart", "toggle", "recover", "quit", "status-label", "status-badge",
     "status-description", "address", "address-note", "mode-label", "mode-note",
+    "minimize-tray-setting", "minimize-tray-title", "minimize-tray-note", "autostart-setting", "preferences-card",
     "progress", "message", "logs",
   ];
   const elements = new Map(ids.map((id) => [id, new FakeElement(id)]));
@@ -46,6 +48,7 @@ function createContext(hash = "#t=one_time_token", confirmResult = true, statusO
   const location = { hash };
   const requests = [];
   const hostMessages = [];
+  const confirmMessages = [];
   const hostListeners = [];
   const hostBridge = {
     postMessage(value) { hostMessages.push(JSON.parse(value)); },
@@ -67,7 +70,7 @@ function createContext(hash = "#t=one_time_token", confirmResult = true, statusO
     },
     localStorage: { getItem() { return null; }, setItem() {} },
     matchMedia() { return { matches: false }; },
-    confirm() { return confirmResult; },
+    confirm(message) { confirmMessages.push(message); return confirmResult; },
     window: { chrome: { webview: hostBridge }, close() {} },
     setTimeout() {},
     setInterval() {},
@@ -96,6 +99,7 @@ function createContext(hash = "#t=one_time_token", confirmResult = true, statusO
     location,
     requests,
     hostMessages,
+    confirmMessages,
     emitHost(message) {
       for (const listener of hostListeners) listener({ data: JSON.stringify(message) });
     },
@@ -198,6 +202,48 @@ test("cancelled Exit sends no host message", async () => {
   assert.deepEqual(hostMessages, []);
 });
 
+test("installed exit confirmation omits the translation reminder when translation is off", async () => {
+  const status = {
+    phase: "disabled",
+    mode: "service",
+    busy: false,
+    autostart: { enabled: false, supported: true },
+    capabilities: { toggle: true, recover: false, autostart: true },
+  };
+  const { context, confirmMessages } = createContext("#t=one_time_token", true, status);
+  vm.runInContext(appSource, context, { filename: "ui/app.js" });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  context.document.getElementById("quit").click();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(confirmMessages.length, 1);
+  assert.equal(confirmMessages[0], "确定退出吗？");
+});
+
+test("installed exit confirmation keeps the translation reminder when translation is on", async () => {
+  const status = {
+    phase: "enabled",
+    mode: "service",
+    busy: false,
+    autostart: { enabled: false, supported: true },
+    capabilities: { toggle: true, recover: false, autostart: true },
+  };
+  const { context, confirmMessages } = createContext("#t=one_time_token", true, status);
+  vm.runInContext(appSource, context, { filename: "ui/app.js" });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  context.document.getElementById("quit").click();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(confirmMessages.length, 1);
+  assert.match(confirmMessages[0], /如需关闭翻译/);
+});
+
+test("hidden elements stay hidden despite component display rules", () => {
+  assert.match(stylesSource, /\[hidden\]\s*\{\s*display:\s*none\s*!important;?\s*\}/);
+});
+
 test("service mode keeps the translation toggle and controls the service through it", async () => {
   const status = {
     phase: "enabled",
@@ -212,6 +258,9 @@ test("service mode keeps the translation toggle and controls the service through
   vm.runInContext(appSource, context, { filename: "ui/app.js" });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(context.document.getElementById("mode-label").textContent, "Windows 服务模式");
+  assert.equal(context.document.getElementById("preferences-card").hidden, false);
+  assert.equal(context.document.getElementById("minimize-tray-setting").hidden, false);
+  assert.equal(context.document.getElementById("autostart-setting").hidden, false);
   assert.equal(context.document.getElementById("toggle").disabled, false);
   assert.equal(context.document.getElementById("toggle").textContent, "关闭翻译");
   assert.equal(context.document.getElementById("recover").disabled, true);
@@ -239,11 +288,34 @@ test("service mode shows a stopped service as translation off", async () => {
   assert.ok(requests.some((request) => request.url === "/api/enable" && request.options.method === "POST"));
 });
 
+test("portable mode hides both tray and autostart preferences", async () => {
+  const status = {
+    phase: "disabled",
+    mode: "local",
+    portable: true,
+    busy: false,
+    autostart: { enabled: false, supported: false },
+    capabilities: { toggle: true, recover: true, autostart: false },
+  };
+  const { context } = createContext("#t=one_time_token", true, status);
+  vm.runInContext(appSource, context, { filename: "ui/app.js" });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(context.document.getElementById("mode-label").textContent, "便携模式");
+  assert.equal(context.document.getElementById("preferences-card").hidden, true);
+  assert.equal(context.document.getElementById("minimize-tray-setting").hidden, true);
+  assert.equal(context.document.getElementById("autostart-setting").hidden, true);
+  assert.equal(context.document.getElementById("recover").hidden, false);
+});
+
 test("HTML removes Chrome-setting detection, service management and exposes tray preference", () => {
   assert.doesNotMatch(htmlSource, /chrome-state|chrome-note|chrome:\/\/settings\/languages/);
   assert.doesNotMatch(htmlSource, /service-install|service-start|service-stop|service-restart|service-uninstall|高级：使用 Windows 服务/);
   assert.match(htmlSource, /id="minimize-tray"/);
+  assert.match(htmlSource, /id="minimize-tray-setting"/);
+  assert.match(htmlSource, /id="preferences-card"/);
   assert.match(htmlSource, /id="autostart"/);
+  assert.match(htmlSource, /id="autostart-setting"/);
   assert.match(htmlSource, /开机时由 Windows 服务自动开启翻译/);
   assert.match(htmlSource, /关闭翻译时自动还原/);
 });

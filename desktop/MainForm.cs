@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
+using Microsoft.Win32;
 
 namespace ChromeTranslateRepair.Desktop;
 
@@ -12,6 +13,8 @@ internal sealed class MainForm : Form
 {
     private const string BackendFileName = "ChromeTranslateRepair.Backend.exe";
     private const string UiUrlPrefix = "CTR_UI_URL=";
+    private const string InstallRegistryKey = @"SOFTWARE\ChromeTranslateRepair";
+    private const string InstallDirectoryValue = "InstallDir";
 
     private readonly EventWaitHandle _activationEvent;
     private readonly WebView2 _webView = new() { Dock = DockStyle.Fill };
@@ -24,6 +27,7 @@ internal sealed class MainForm : Form
         ForeColor = System.Drawing.Color.FromArgb(90, 90, 90),
     };
 
+    private readonly bool _portable = !IsInstalled();
     private readonly string _preferencesPath = ShellPreferences.DefaultPath;
     private readonly ShellPreferences _preferences;
     private readonly NotifyIcon _trayIcon;
@@ -37,10 +41,11 @@ internal sealed class MainForm : Form
     private bool _trayReady;
     private bool _trayBalloonShown;
     private bool _startMinimized;
+    private bool _quitPrompting;
     private volatile bool _allowClose;
     private volatile bool _quitStarted;
 
-    private bool MinimizeToTray => _preferences.MinimizeToTray;
+    private bool MinimizeToTray => _portable || _preferences.MinimizeToTray;
 
     public MainForm(EventWaitHandle activationEvent, bool startMinimized = false)
     {
@@ -139,6 +144,10 @@ internal sealed class MainForm : Form
             RedirectStandardError = true,
         };
         startInfo.ArgumentList.Add("--desktop-backend");
+        if (_portable)
+        {
+            startInfo.ArgumentList.Add("--portable");
+        }
         startInfo.ArgumentList.Add("--user");
         startInfo.ArgumentList.Add($@"{Environment.UserDomainName}\{Environment.UserName}");
         startInfo.ArgumentList.Add("--data-dir");
@@ -234,12 +243,56 @@ internal sealed class MainForm : Form
             return configuredPath;
         }
 
-        // Keep all runtime state with the installed application. The shell runs
-        // elevated, so the fixed Program Files directory is writable; portable
-        // builds use the same layout beside their executable.
-        var uiData = Path.Combine(AppContext.BaseDirectory, "data", "ui");
-        Directory.CreateDirectory(uiData);
-        return uiData;
+        // Installed builds keep UI-only state in data\ui next to the service
+        // data in data\. Portable builds keep everything in data\ beside the
+        // launcher, matching the Go backend's portable default.
+        var appDirectory = AppContext.BaseDirectory;
+        var dataDirectory = IsInstalled()
+            ? Path.Combine(appDirectory, "data", "ui")
+            : Path.Combine(appDirectory, "data");
+        Directory.CreateDirectory(dataDirectory);
+        return dataDirectory;
+    }
+
+    internal static bool IsInstalled()
+    {
+        foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
+        {
+            try
+            {
+                using var baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view);
+                using var key = baseKey.OpenSubKey(InstallRegistryKey);
+                var installDirectory = key?.GetValue(InstallDirectoryValue) as string;
+                if (MatchesInstallDirectory(installDirectory, AppContext.BaseDirectory))
+                {
+                    return true;
+                }
+            }
+            catch (Exception)
+            {
+                // Try the other registry view; missing data means portable behavior.
+            }
+        }
+        return false;
+    }
+
+    internal static bool MatchesInstallDirectory(string? installDirectory, string baseDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(installDirectory) || string.IsNullOrWhiteSpace(baseDirectory))
+        {
+            return false;
+        }
+
+        try
+        {
+            var installed = Path.TrimEndingDirectorySeparator(Path.GetFullPath(installDirectory));
+            var current = Path.TrimEndingDirectorySeparator(Path.GetFullPath(baseDirectory));
+            return string.Equals(installed, current, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     private static Icon LoadAppIcon()
@@ -397,6 +450,9 @@ internal sealed class MainForm : Form
 
     private void SetMinimizeToTray(bool value)
     {
+        // Portable builds are intentionally tray-only; the UI hides this
+        // preference instead of exposing a control that cannot be changed.
+        if (_portable) value = true;
         var previous = MinimizeToTray;
         _preferences.SetMinimizeToTray(value);
         try
@@ -465,12 +521,31 @@ internal sealed class MainForm : Form
         UpdateTrayVisibility();
     }
 
-    private void ConfirmAndQuit()
+    private async void ConfirmAndQuit()
     {
-        if (_allowClose || _quitStarted) return;
+        if (_allowClose || _quitStarted || _quitPrompting) return;
+        _quitPrompting = true;
+        bool? translationEnabled = null;
+        try
+        {
+            if (!_portable)
+            {
+                translationEnabled = await TryIsTranslationEnabledAsync();
+            }
+        }
+        catch (Exception)
+        {
+            // If the status endpoint is unavailable, keep the fuller warning.
+        }
+        finally
+        {
+            _quitPrompting = false;
+        }
+
+        if (_allowClose || _quitStarted || IsDisposed) return;
         var answer = MessageBox.Show(
             this,
-            "确定退出吗？退出管理界面不会停止 Windows 服务；如需关闭翻译，请先在界面中关闭翻译。",
+            QuitConfirmationText(_portable, translationEnabled),
             "退出 Chrome 翻译修复",
             MessageBoxButtons.YesNo,
             MessageBoxIcon.Question,
@@ -479,6 +554,42 @@ internal sealed class MainForm : Form
         {
             _ = QuitBackendAsync();
         }
+    }
+
+    internal static string QuitConfirmationText(bool portable, bool? translationEnabled)
+    {
+        if (portable)
+        {
+            return "确定退出吗？便携版退出后会关闭本地翻译服务，并自动恢复 hosts、临时证书和回环地址。";
+        }
+        if (translationEnabled == false)
+        {
+            return "确定退出吗？";
+        }
+        return "确定退出吗？退出管理界面不会停止 Windows 服务；如需关闭翻译，请先在界面中关闭翻译。";
+    }
+
+    private async Task<bool?> TryIsTranslationEnabledAsync()
+    {
+        if (_uiUrl is null || _token is null)
+        {
+            return null;
+        }
+
+        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(new Uri(_uiUrl), "/api/status"));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _token);
+        using var response = await client.SendAsync(request);
+        response.EnsureSuccessStatusCode();
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        if (!document.RootElement.TryGetProperty("phase", out var phaseValue) ||
+            phaseValue.ValueKind != JsonValueKind.String)
+        {
+            return null;
+        }
+
+        var phase = phaseValue.GetString();
+        return phase is "enabled" or "external";
     }
 
     private void BackendExited(object? sender, EventArgs e)

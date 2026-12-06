@@ -49,6 +49,27 @@ func (f *fakeController) Recover(context.Context) error {
 	return nil
 }
 
+type fakePortableController struct {
+	fakeController
+}
+
+func (f *fakePortableController) Portable() bool { return true }
+
+func TestWebUIReportsPortableMode(t *testing.T) {
+	ui := newWebUI(&fakePortableController{}, nil, func() string { return "" }, nil)
+	status := ui.status()
+	if status["mode"] != "local" {
+		t.Fatalf("mode = %#v", status["mode"])
+	}
+	if status["portable"] != true {
+		t.Fatalf("portable = %#v", status["portable"])
+	}
+	autostart, ok := status["autostart"].(autostartStatus)
+	if !ok || autostart.Supported {
+		t.Fatalf("portable autostart = %#v", status["autostart"])
+	}
+}
+
 func TestWebUIRequiresTokenForAPI(t *testing.T) {
 	ui := newWebUI(&fakeController{}, &fakeAutostart{status: autostartStatus{Enabled: true, Supported: true}}, func() string { return "" }, nil)
 	request := httptest.NewRequest(http.MethodGet, "/api/status", nil)

@@ -48,15 +48,15 @@
           <strong id="mode-label">桌面模式</strong>
           <small id="mode-note">由当前桌面程序管理翻译</small>
         </article>
-        <article class="card preference settings">
-          <label class="preference-toggle" for="minimize-tray">
+        <article id="preferences-card" class="card preference settings">
+          <label id="minimize-tray-setting" class="preference-toggle" for="minimize-tray">
             <input id="minimize-tray" type="checkbox" />
             <span>
-              <strong>关闭窗口时最小化到通知区域</strong>
-              <small>程序继续运行；双击托盘图标恢复，右键托盘图标可退出。</small>
+              <strong id="minimize-tray-title">关闭窗口时最小化到通知区域</strong>
+              <small id="minimize-tray-note">程序继续运行；双击托盘图标恢复，右键托盘图标可退出。</small>
             </span>
           </label>
-          <label class="preference-toggle" for="autostart">
+          <label id="autostart-setting" class="preference-toggle" for="autostart">
             <input id="autostart" type="checkbox" />
             <span>
               <strong>开机自动启动</strong>

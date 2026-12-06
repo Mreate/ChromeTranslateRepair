@@ -93,6 +93,10 @@ func (u *webUI) status() map[string]any {
 	if provider, ok := u.controller.(interface{ Mode() string }); ok {
 		mode = provider.Mode()
 	}
+	portable := false
+	if provider, ok := u.controller.(interface{ Portable() bool }); ok {
+		portable = provider.Portable()
+	}
 	autostart := autostartStatus{}
 	if u.autostart != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -110,6 +114,7 @@ func (u *webUI) status() map[string]any {
 		"last_error":    u.errorText(),
 		"busy":          busy,
 		"mode":          mode,
+		"portable":      portable,
 		"autostart":     autostart,
 		"capabilities": map[string]bool{
 			"toggle":    !busy,
